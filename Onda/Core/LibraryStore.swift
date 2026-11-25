@@ -449,6 +449,43 @@ final class LibraryStore: ObservableObject {
         if plays.count > 8000 { plays = Array(plays.suffix(6000)) }
     }
 
+    // MARK: - "Lo más escuchado del mes" (lista fija)
+
+    private var monthlyTopEntries: [(id: String, count: Int)] = []
+    private var monthlyTopDate: Date? = nil
+    private static let monthlyTopInterval: TimeInterval = 5 * 3600
+
+    /// La lista de Inicio. Se calcula al abrir la app y luego cada 5 horas,
+    /// para que no cambie mientras escuchas música.
+    var monthlyTop: [(song: Song, count: Int)] {
+        if let date = monthlyTopDate, Date().timeIntervalSince(date) < Self.monthlyTopInterval {
+            // Sigue vigente.
+        } else {
+            recomputeMonthlyTop()
+        }
+        return monthlyTopEntries.compactMap { entry -> (song: Song, count: Int)? in
+            guard let s = song(entry.id) else { return nil }
+            return (song: s, count: entry.count)
+        }
+    }
+
+    private func recomputeMonthlyTop() {
+        monthlyTopEntries = topPlayed(days: 30, limit: 5).map { (id: $0.song.id, count: $0.count) }
+        monthlyTopDate = Date()
+    }
+
+    /// Al abrir la app: vuelve a calcular la lista.
+    func refreshMonthlyTop() {
+        recomputeMonthlyTop()
+        objectWillChange.send()
+    }
+
+    /// Mientras la app sigue abierta: la actualiza solo si ya pasaron 5 horas.
+    func refreshMonthlyTopIfStale() {
+        guard let date = monthlyTopDate, Date().timeIntervalSince(date) >= Self.monthlyTopInterval else { return }
+        refreshMonthlyTop()
+    }
+
     /// Lo más escuchado en los últimos `days` días.
     func topPlayed(days: Int = 30, limit: Int = 50) -> [(song: Song, count: Int)] {
         let since = Date().addingTimeInterval(-Double(days) * 24 * 3600)
@@ -488,6 +525,7 @@ final class LibraryStore: ObservableObject {
         songs = list
         plays = []
         recent = []
+        recomputeMonthlyTop()
         scheduleSave()
     }
 
@@ -816,7 +854,10 @@ final class LibraryStore: ObservableObject {
     private func performDownload(_ s: Song) async {
         do {
             let source = try await TelegramService.shared.fetchAudioFile(for: s) { progress in
-                if self.downloadProgress[s.id] != nil { self.downloadProgress[s.id] = progress }
+                // Solo avisa cada 2 % para no redibujar la app con cada pedacito descargado.
+                if let old = self.downloadProgress[s.id], progress - old >= 0.02 || progress >= 1 {
+                    self.downloadProgress[s.id] = progress
+                }
             }
             try saveOffline(songId: s.id, from: source)
         } catch {

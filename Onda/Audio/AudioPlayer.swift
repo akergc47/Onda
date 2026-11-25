@@ -8,6 +8,17 @@ enum RepeatMode: Int {
     case off, all, one
 }
 
+/// Tiempo de la canción, separado del reproductor: solo lo observan la barra de progreso y la letra.
+/// Así el resto de la app (Inicio, listas, filas) no se vuelve a dibujar varias veces por segundo.
+final class PlaybackClock: ObservableObject {
+    static let shared = PlaybackClock()
+    @Published var time: Double = 0
+
+    func update(_ value: Double) {
+        if value == 0 || abs(value - time) >= 0.05 { time = value }
+    }
+}
+
 /// Reproductor basado en AVAudioEngine con ecualizador de 10 bandas,
 /// reproducción en segundo plano y controles en la pantalla bloqueada.
 @MainActor
@@ -19,7 +30,9 @@ final class AudioPlayer: ObservableObject {
     @Published private(set) var index = 0
     @Published private(set) var isPlaying = false
     @Published private(set) var isLoading = false
-    @Published private(set) var currentTime: Double = 0
+    private(set) var currentTime: Double = 0 {
+        didSet { PlaybackClock.shared.update(currentTime) }
+    }
     @Published private(set) var duration: Double = 0
     @Published private(set) var shuffle = false
     @Published private(set) var repeatMode: RepeatMode = .off

@@ -8,6 +8,7 @@ struct LyricsPanel: View {
     @Environment(\.compactUI) private var compact
     @State private var lyrics: Lyrics? = nil
     @State private var loading = true
+    @State private var current: Int? = nil
 
     var body: some View {
         Group {
@@ -27,16 +28,24 @@ struct LyricsPanel: View {
                 message(icon: "quote.bubble", title: "Sin letra", detail: "No encontramos la letra de esta canción. Si no tienes internet, solo verás las letras de tus canciones descargadas.")
             }
         }
+        .onReceive(PlaybackClock.shared.$time) { time in
+            guard let lyrics, lyrics.isSynced else { return }
+            let index = lyrics.currentIndex(at: time + 0.25)
+            if index != current { current = index }
+        }
         .task(id: song.id) {
             loading = true
             lyrics = nil
+            current = nil
             lyrics = await LyricsStore.shared.lyrics(for: song)
+            if let loaded = lyrics, loaded.isSynced {
+                current = loaded.currentIndex(at: PlaybackClock.shared.time + 0.25)
+            }
             loading = false
         }
     }
 
     private func synced(_ lyrics: Lyrics) -> some View {
-        let current = lyrics.currentIndex(at: player.currentTime + 0.25)
         let fontSize: CGFloat = compact ? 22 : 27
         return ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {

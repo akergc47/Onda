@@ -180,45 +180,7 @@ struct NowPlayingView: View {
     // MARK: Barra de progreso
 
     private var progressBar: some View {
-        let total = max(player.duration, 0.01)
-        let value = scrubbing ? scrubValue : player.currentTime
-        return VStack(spacing: 6) {
-            GeometryReader { geo in
-                let width = geo.size.width
-                let fraction = CGFloat(min(max(value / total, 0), 1))
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.22))
-                    Capsule()
-                        .fill(Color.white.opacity(scrubbing ? 0.95 : 0.72))
-                        .frame(width: max(0, width * fraction))
-                }
-                .frame(height: scrubbing ? 12 : 7)
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { gesture in
-                            if !scrubbing { scrubbing = true }
-                            let f = min(max(gesture.location.x / max(width, 1), 0), 1)
-                            scrubValue = Double(f) * total
-                        }
-                        .onEnded { _ in
-                            player.seek(to: scrubValue)
-                            scrubbing = false
-                        }
-                )
-            }
-            .frame(height: 26)
-            .animation(.easeOut(duration: 0.15), value: scrubbing)
-
-            HStack {
-                Text(formatTime(value))
-                Spacer()
-                Text("-" + formatTime(max(0, total - value)))
-            }
-            .font(.caption.weight(.medium).monospacedDigit())
-            .foregroundStyle(Color.white.opacity(0.55))
-        }
+        PlaybackProgressBar(duration: player.duration) { player.seek(to: $0) }
     }
 
     // MARK: Controles
@@ -438,6 +400,63 @@ struct QueueView: View {
                     Button("OK") { dismiss() }.fontWeight(.semibold)
                 }
             }
+        }
+    }
+}
+
+/// Barra de progreso del reproductor: es la única parte que se actualiza varias veces por segundo.
+struct PlaybackProgressBar: View {
+    let duration: Double
+    let onSeek: (Double) -> Void
+
+    @ObservedObject private var clock = PlaybackClock.shared
+    @State private var scrubbing = false
+    @State private var scrubValue: Double = 0
+
+    init(duration: Double, onSeek: @escaping (Double) -> Void) {
+        self.duration = duration
+        self.onSeek = onSeek
+    }
+
+    var body: some View {
+        let total = max(duration, 0.01)
+        let value = scrubbing ? scrubValue : clock.time
+        return VStack(spacing: 6) {
+            GeometryReader { geo in
+                let width = geo.size.width
+                let fraction = CGFloat(min(max(value / total, 0), 1))
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.22))
+                    Capsule()
+                        .fill(Color.white.opacity(scrubbing ? 0.95 : 0.72))
+                        .frame(width: max(0, width * fraction))
+                }
+                .frame(height: scrubbing ? 12 : 7)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { gesture in
+                            if !scrubbing { scrubbing = true }
+                            let f = min(max(gesture.location.x / max(width, 1), 0), 1)
+                            scrubValue = Double(f) * total
+                        }
+                        .onEnded { _ in
+                            onSeek(scrubValue)
+                            scrubbing = false
+                        }
+                )
+            }
+            .frame(height: 26)
+            .animation(.easeOut(duration: 0.15), value: scrubbing)
+
+            HStack {
+                Text(formatTime(value))
+                Spacer()
+                Text("-" + formatTime(max(0, total - value)))
+            }
+            .font(.caption.weight(.medium).monospacedDigit())
+            .foregroundStyle(Color.white.opacity(0.55))
         }
     }
 }

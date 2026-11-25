@@ -46,7 +46,7 @@ struct HomeView: View {
 
                         SongShelf(title: "Agregadas recientemente", songs: Array(store.recentlyAdded.prefix(20)))
 
-                        let top = store.topPlayed(days: 30, limit: 5)
+                        let top = store.monthlyTop
                         if !top.isEmpty {
                             monthlyTop(top)
                         }
