@@ -8,6 +8,10 @@ struct OndaApp: App {
     @StateObject private var app = AppState.shared
     @Environment(\.scenePhase) private var scenePhase
 
+    init() {
+        Pref.registerDefaults()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -15,6 +19,7 @@ struct OndaApp: App {
                 .environmentObject(player)
                 .environmentObject(telegram)
                 .environmentObject(app)
+                .modifier(AppearanceModifier())
                 .tint(Theme.accent)
                 .onAppear { telegram.startIfPossible() }
         }
@@ -33,6 +38,7 @@ extension View {
             .environmentObject(AudioPlayer.shared)
             .environmentObject(TelegramService.shared)
             .environmentObject(AppState.shared)
+            .modifier(AppearanceModifier())
             .tint(Theme.accent)
     }
 }

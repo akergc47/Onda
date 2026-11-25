@@ -10,9 +10,9 @@ struct RootView: View {
                 .tabItem { Label("Inicio", systemImage: "house.fill") }
                 .tag(AppState.Tab.home)
 
-            TelegramView()
-                .tabItem { Label("Telegram", systemImage: "paperplane.fill") }
-                .tag(AppState.Tab.telegram)
+            YouTubeView()
+                .tabItem { Label("YouTube", systemImage: "play.rectangle.fill") }
+                .tag(AppState.Tab.youtube)
 
             LibraryView()
                 .tabItem { Label("Biblioteca", systemImage: "music.note.square.stack.fill") }
@@ -21,18 +21,37 @@ struct RootView: View {
             SearchView()
                 .tabItem { Label("Buscar", systemImage: "magnifyingglass") }
                 .tag(AppState.Tab.search)
+
+            SettingsView()
+                .tabItem { Label("Configuración", systemImage: "gearshape.fill") }
+                .tag(AppState.Tab.settings)
         }
         .sheet(isPresented: $app.showPlayer) {
             NowPlayingView()
                 .withAppEnvironment()
         }
-        .sheet(item: $app.songForPlaylist) { song in
-            AddToPlaylistSheet(songs: [song])
+        .sheet(item: $app.playlistBatch) { batch in
+            AddToPlaylistSheet(songs: batch.songs)
                 .withAppEnvironment()
         }
         .overlay(alignment: .top) {
             ToastView()
         }
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: player.current?.id)
+    }
+}
+
+/// Aplica el tema, el tamaño de letra y el modo compacto elegidos en Configuración.
+struct AppearanceModifier: ViewModifier {
+    @AppStorage(Pref.compact) private var compact = false
+    @AppStorage(Pref.textSize) private var textSize = 3
+    @AppStorage(Pref.theme) private var theme = 0
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.compactUI, compact)
+            .environment(\.defaultMinListRowHeight, compact ? 34 : 44)
+            .dynamicTypeSize(TextSizeOption.dynamicType(textSize))
+            .preferredColorScheme(theme == 1 ? .dark : (theme == 2 ? .light : nil))
     }
 }

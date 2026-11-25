@@ -8,9 +8,21 @@ private struct LibraryFile: Codable {
     var playlists: [Playlist]
     var sources: [SourceChat]
     var recent: [String]
+    // Campos nuevos (opcionales para abrir bibliotecas anteriores)
+    var favorites: [String]?
+    var excluded: [Song]?
+    var plays: [PlayEvent]?
+    var ignoredDuplicates: [String]?
 }
 
-/// Biblioteca local: canciones, playlists, chats de origen y descargas sin conexión.
+/// Resultado del análisis de duplicados.
+private struct DuplicateInfo {
+    var groups: [[String]] = []          // cada grupo ordenado: el primero es el que se conserva
+    var hidden: Set<String> = []         // copias que se ocultan
+    var groupKeyById: [String: String] = [:]
+}
+
+/// Biblioteca local: canciones, playlists, favoritas, historial, duplicados y descargas.
 @MainActor
 final class LibraryStore: ObservableObject {
     static let shared = LibraryStore()
@@ -22,18 +34,34 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var sources: [SourceChat] = []
     @Published private(set) var recent: [String] = []
     @Published private(set) var downloadProgress: [String: Double] = [:]
+    @Published private(set) var favorites: Set<String> = [] {
+        didSet { version += 1 }
+    }
+    @Published private(set) var excluded: [Song] = []
+    @Published private(set) var plays: [PlayEvent] = []
+    @Published private(set) var ignoredDuplicates: Set<String> = [] {
+        didSet { version += 1 }
+    }
+    @Published var hideDuplicates: Bool {
+        didSet {
+            UserDefaults.standard.set(hideDuplicates, forKey: Pref.hideDuplicates)
+            version += 1
+        }
+    }
 
     private var index: [String: Int] = [:]
+    private var version = 0
+    private var duplicateCache: (version: Int, info: DuplicateInfo)?
+    private var libraryCache: (version: Int, songs: [Song])?
+    private var normalizedCache: [String: String] = [:]
     private var saveTask: Task<Void, Never>?
     private var pendingDownloads: [String] = []
     private var activeDownloads = 0
     private let maxConcurrentDownloads = 2
 
     private init() {
-        UserDefaults.standard.register(defaults: [
-            "settings.autoSync": true,
-            "settings.saveOnPlay": false,
-        ])
+        Pref.registerDefaults()
+        hideDuplicates = UserDefaults.standard.bool(forKey: Pref.hideDuplicates)
         load()
     }
 
@@ -43,7 +71,6 @@ final class LibraryStore: ObservableObject {
         guard let data = try? Data(contentsOf: Paths.libraryFile),
               let file = try? JSONDecoder().decode(LibraryFile.self, from: data) else { return }
         var loaded = file.songs
-        // Verifica que las descargas sigan en el iPhone.
         let fm = FileManager.default
         let offline = Paths.offlineDir
         for i in loaded.indices {
@@ -56,6 +83,10 @@ final class LibraryStore: ObservableObject {
         playlists = file.playlists
         sources = file.sources
         recent = file.recent
+        favorites = Set(file.favorites ?? [])
+        excluded = file.excluded ?? []
+        plays = file.plays ?? []
+        ignoredDuplicates = Set(file.ignoredDuplicates ?? [])
         rebuildIndex()
     }
 
@@ -74,7 +105,16 @@ final class LibraryStore: ObservableObject {
     }
 
     private func writeToDisk(sync: Bool) {
-        let snapshot = LibraryFile(songs: songs, playlists: playlists, sources: sources, recent: recent)
+        let snapshot = LibraryFile(
+            songs: songs,
+            playlists: playlists,
+            sources: sources,
+            recent: recent,
+            favorites: Array(favorites),
+            excluded: excluded,
+            plays: plays,
+            ignoredDuplicates: Array(ignoredDuplicates)
+        )
         let url = Paths.libraryFile
         if sync {
             if let data = try? JSONEncoder().encode(snapshot) {
@@ -94,6 +134,7 @@ final class LibraryStore: ObservableObject {
         dict.reserveCapacity(songs.count)
         for (i, song) in songs.enumerated() { dict[song.id] = i }
         index = dict
+        version += 1
     }
 
     // MARK: - Consultas
@@ -103,24 +144,45 @@ final class LibraryStore: ObservableObject {
         return songs[i]
     }
 
-    var recentlyAdded: [Song] { songs.sorted { $0.dateAdded > $1.dateAdded } }
+    /// Canciones visibles (sin las copias repetidas si "No repetir canciones" está activo).
+    var library: [Song] {
+        if let cache = libraryCache, cache.version == version { return cache.songs }
+        let visible: [Song]
+        if hideDuplicates {
+            let hidden = duplicateInfo.hidden
+            visible = hidden.isEmpty ? songs : songs.filter { !hidden.contains($0.id) }
+        } else {
+            visible = songs
+        }
+        libraryCache = (version, visible)
+        return visible
+    }
+
+    var recentlyAdded: [Song] { library.sorted { $0.dateAdded > $1.dateAdded } }
 
     var recentlyPlayed: [Song] { recent.compactMap { song($0) } }
 
-    var downloadedSongs: [Song] { songs.filter { $0.isDownloaded }.sorted { $0.dateAdded > $1.dateAdded } }
+    var downloadedSongs: [Song] { library.filter { $0.isDownloaded }.sorted { $0.dateAdded > $1.dateAdded } }
+
+    var favoriteSongs: [Song] { library.filter { favorites.contains($0.id) } }
 
     var mostPlayed: [Song] {
-        songs.filter { $0.playCount > 0 }.sorted { $0.playCount > $1.playCount }
+        library.filter { $0.playCount > 0 }.sorted { $0.playCount > $1.playCount }
+    }
+
+    /// Canciones escuchadas al menos 6 veces.
+    var heavyRotation: [Song] {
+        library.filter { $0.playCount >= 6 }.sorted { $0.playCount > $1.playCount }
     }
 
     var artists: [ArtistGroup] {
-        Dictionary(grouping: songs, by: { $0.artist })
+        Dictionary(grouping: library, by: { $0.artist })
             .map { ArtistGroup(name: $0.key, songs: SongSort.title.sort($0.value)) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     var albums: [AlbumGroup] {
-        let withAlbum = songs.filter { ($0.album?.trimmed.isEmpty == false) }
+        let withAlbum = library.filter { ($0.album?.trimmed.isEmpty == false) }
         return Dictionary(grouping: withAlbum, by: { $0.album ?? "" })
             .map { (entry) -> AlbumGroup in
                 let list = entry.value
@@ -131,18 +193,192 @@ final class LibraryStore: ObservableObject {
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
+    var genres: [SongGroup] {
+        Dictionary(grouping: library, by: { $0.genre ?? "Sin género" })
+            .map { SongGroup(title: $0.key, songs: SongSort.title.sort($0.value)) }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
     func songs(in playlist: Playlist) -> [Song] {
         playlist.songIds.compactMap { song($0) }
     }
 
     func songs(fromChat chatId: Int64) -> [Song] {
-        songs.filter { $0.chatId == chatId }.sorted { $0.dateAdded > $1.dateAdded }
+        library.filter { $0.chatId == chatId }.sorted { $0.dateAdded > $1.dateAdded }
     }
 
     func countBySource() -> [Int64: Int] {
         var counts: [Int64: Int] = [:]
-        for s in songs { counts[s.chatId, default: 0] += 1 }
+        for s in library { counts[s.chatId, default: 0] += 1 }
         return counts
+    }
+
+    /// Agrupa canciones por chat, artista, álbum o playlist.
+    func groups(of list: [Song], by kind: GroupKind) -> [SongGroup] {
+        switch kind {
+        case .chat:
+            return Dictionary(grouping: list, by: { $0.sourceTitle })
+                .map { SongGroup(title: $0.key, songs: $0.value) }
+                .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        case .artist:
+            return Dictionary(grouping: list, by: { $0.artist })
+                .map { SongGroup(title: $0.key, songs: $0.value) }
+                .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        case .album:
+            return Dictionary(grouping: list, by: { $0.album ?? "Sin álbum" })
+                .map { SongGroup(title: $0.key, songs: $0.value) }
+                .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        case .playlist:
+            let ids = Set(list.map(\.id))
+            return playlists.compactMap { playlist -> SongGroup? in
+                let members = playlist.songIds.filter { ids.contains($0) }.compactMap { song($0) }
+                return members.isEmpty ? nil : SongGroup(title: playlist.name, songs: members)
+            }
+        }
+    }
+
+    // MARK: - Duplicados
+
+    private var duplicateInfo: DuplicateInfo {
+        if let cache = duplicateCache, cache.version == version { return cache.info }
+        let info = computeDuplicates()
+        duplicateCache = (version, info)
+        return info
+    }
+
+    private func normalizedKey(_ song: Song) -> String {
+        let cacheKey = "\(song.title)\u{1}\(song.artist)"
+        if let cached = normalizedCache[cacheKey] { return cached }
+        let key = "\(Song.normalizeTitle(song.title))|\(Song.normalizeArtist(song.artist))"
+        normalizedCache[cacheKey] = key
+        return key
+    }
+
+    private func computeDuplicates() -> DuplicateInfo {
+        let count = songs.count
+        guard count > 1 else { return DuplicateInfo() }
+        var parent = Array(0..<count)
+        func find(_ x: Int) -> Int {
+            var root = x
+            while parent[root] != root { root = parent[root] }
+            var node = x
+            while parent[node] != root {
+                let next = parent[node]
+                parent[node] = root
+                node = next
+            }
+            return root
+        }
+        func union(_ a: Int, _ b: Int) {
+            let ra = find(a), rb = find(b)
+            if ra != rb { parent[rb] = ra }
+        }
+
+        // 1) Mismo archivo exacto (aunque esté en chats distintos).
+        var byUnique: [String: Int] = [:]
+        for (i, song) in songs.enumerated() {
+            guard let unique = song.uniqueId, !unique.isEmpty else { continue }
+            if let first = byUnique[unique] { union(first, i) } else { byUnique[unique] = i }
+        }
+
+        // 2) Misma canción (título y artista) con duración parecida.
+        var byKey: [String: [Int]] = [:]
+        for (i, song) in songs.enumerated() {
+            let key = normalizedKey(song)
+            guard !key.hasPrefix("|"), key != "|" else { continue }
+            byKey[key, default: []].append(i)
+        }
+        for (_, members) in byKey where members.count > 1 {
+            let sorted = members.sorted { songs[$0].duration < songs[$1].duration }
+            for j in 1..<sorted.count {
+                let a = songs[sorted[j - 1]].duration
+                let b = songs[sorted[j]].duration
+                if a <= 0 || b <= 0 || abs(a - b) <= 4 { union(sorted[j - 1], sorted[j]) }
+            }
+        }
+
+        var buckets: [Int: [Int]] = [:]
+        for i in 0..<count { buckets[find(i), default: []].append(i) }
+
+        var info = DuplicateInfo()
+        for (_, members) in buckets where members.count > 1 {
+            let ordered = members.map { songs[$0] }.sorted { self.isPreferred($0, $1) }
+            let ids = ordered.map(\.id)
+            let key = ids.sorted().joined(separator: ",")
+            for id in ids { info.groupKeyById[id] = key }
+            if ignoredDuplicates.contains(key) { continue }
+            info.groups.append(ids)
+            for id in ids.dropFirst() { info.hidden.insert(id) }
+        }
+        info.groups.sort { a, b in
+            (song(a[0])?.title ?? "").localizedCaseInsensitiveCompare(song(b[0])?.title ?? "") == .orderedAscending
+        }
+        return info
+    }
+
+    /// La versión preferida: descargada, favorita, mejor calidad y la más antigua.
+    private func isPreferred(_ a: Song, _ b: Song) -> Bool {
+        if a.isDownloaded != b.isDownloaded { return a.isDownloaded }
+        let fa = favorites.contains(a.id), fb = favorites.contains(b.id)
+        if fa != fb { return fa }
+        if a.isLossless != b.isLossless { return a.isLossless }
+        let ka = a.bitrateKbps ?? 0, kb = b.bitrateKbps ?? 0
+        if abs(ka - kb) > 16 { return ka > kb }
+        return a.dateAdded < b.dateAdded
+    }
+
+    var duplicateGroups: [[Song]] {
+        duplicateInfo.groups.map { $0.compactMap { song($0) } }.filter { $0.count > 1 }
+    }
+
+    var duplicateSongIds: Set<String> {
+        Set(duplicateInfo.groups.flatMap { $0 })
+    }
+
+    func isHiddenDuplicate(_ id: String) -> Bool { duplicateInfo.hidden.contains(id) }
+
+    /// Quita repeticiones de una lista (misma canción en varios chats).
+    func removingDuplicates(_ list: [Song]) -> [Song] {
+        let keys = duplicateInfo.groupKeyById
+        var seen = Set<String>()
+        var result: [Song] = []
+        result.reserveCapacity(list.count)
+        for song in list {
+            let key = keys[song.id] ?? song.id
+            if seen.insert(key).inserted { result.append(song) }
+        }
+        return result
+    }
+
+    /// Se queda con una versión y quita las demás de la biblioteca.
+    func keepOnly(_ keepId: String, from group: [String]) {
+        let others = group.filter { $0 != keepId }
+        // La playlist que tenía la copia ahora apunta a la que se conserva.
+        for i in playlists.indices {
+            var ids = playlists[i].songIds
+            var changed = false
+            for (pos, id) in ids.enumerated() where others.contains(id) {
+                ids[pos] = keepId
+                changed = true
+            }
+            if changed {
+                var unique: [String] = []
+                for id in ids where !unique.contains(id) { unique.append(id) }
+                playlists[i].songIds = unique
+            }
+        }
+        if others.contains(where: { favorites.contains($0) }) { favorites.insert(keepId) }
+        removeSongs(others, quiet: true)
+    }
+
+    func ignoreDuplicateGroup(_ ids: [String]) {
+        ignoredDuplicates.insert(ids.sorted().joined(separator: ","))
+        scheduleSave()
+    }
+
+    func resetIgnoredDuplicates() {
+        ignoredDuplicates.removeAll()
+        scheduleSave()
     }
 
     // MARK: - Sincronización
@@ -150,16 +386,18 @@ final class LibraryStore: ObservableObject {
     /// Agrega canciones nuevas y actualiza las existentes. Devuelve cuántas fueron nuevas.
     @discardableResult
     func merge(_ incoming: [Song]) -> Int {
+        let excludedIds = Set(excluded.map(\.id))
         var list = songs
         var idx = index
         var added = 0
-        for s in incoming {
+        for s in incoming where !excludedIds.contains(s.id) {
             if let i = idx[s.id] {
                 var existing = list[i]
                 existing.fileId = s.fileId
                 existing.thumbFileId = s.thumbFileId
                 existing.size = s.size
                 existing.sourceTitle = s.sourceTitle
+                existing.uniqueId = s.uniqueId ?? existing.uniqueId
                 if existing.miniThumb == nil { existing.miniThumb = s.miniThumb }
                 if !existing.isDownloaded {
                     existing.title = s.title
@@ -198,6 +436,58 @@ final class LibraryStore: ObservableObject {
         recent.removeAll { $0 == id }
         recent.insert(id, at: 0)
         if recent.count > 40 { recent = Array(recent.prefix(40)) }
+        plays.append(PlayEvent(s: id, d: Date()))
+        trimPlays()
+        scheduleSave()
+    }
+
+    private func trimPlays() {
+        let limit = Date().addingTimeInterval(-120 * 24 * 3600)
+        if let first = plays.first, first.d < limit {
+            plays.removeAll { $0.d < limit }
+        }
+        if plays.count > 8000 { plays = Array(plays.suffix(6000)) }
+    }
+
+    /// Lo más escuchado en los últimos `days` días.
+    func topPlayed(days: Int = 30, limit: Int = 50) -> [(song: Song, count: Int)] {
+        let since = Date().addingTimeInterval(-Double(days) * 24 * 3600)
+        var counts: [String: Int] = [:]
+        for event in plays where event.d >= since { counts[event.s, default: 0] += 1 }
+        return counts
+            .compactMap { entry -> (song: Song, count: Int)? in
+                guard let s = song(entry.key) else { return nil }
+                return (s, entry.value)
+            }
+            .sorted { $0.count > $1.count }
+            .prefix(limit)
+            .map { $0 }
+    }
+
+    /// Artistas más escuchados del mes (para recomendaciones de YouTube).
+    func monthlyTopArtists(limit: Int = 4) -> [String] {
+        var counts: [String: Int] = [:]
+        for item in topPlayed(days: 30, limit: 500) where item.song.artist != Song.unknownArtist {
+            let main = item.song.artistList.first ?? item.song.artist
+            counts[main, default: 0] += item.count
+        }
+        if counts.isEmpty {
+            for s in mostPlayed.prefix(40) where s.artist != Song.unknownArtist {
+                counts[s.artistList.first ?? s.artist, default: 0] += s.playCount
+            }
+        }
+        return counts.sorted { $0.value > $1.value }.prefix(limit).map { $0.key }
+    }
+
+    func resetPlayStats() {
+        var list = songs
+        for i in list.indices {
+            list[i].playCount = 0
+            list[i].lastPlayed = nil
+        }
+        songs = list
+        plays = []
+        recent = []
         scheduleSave()
     }
 
@@ -209,13 +499,112 @@ final class LibraryStore: ObservableObject {
         scheduleSave()
     }
 
-    func removeSong(_ id: String) {
-        removeDownload(id)
-        ArtworkCache.shared.remove(id)
-        songs.removeAll { $0.id == id }
-        for i in playlists.indices { playlists[i].songIds.removeAll { $0 == id } }
-        recent.removeAll { $0 == id }
+    func setGenre(_ id: String, _ genre: String?) {
+        update(id) { $0.genre = genre }
+    }
+
+    // MARK: - Quitar y restaurar canciones
+
+    func removeSong(_ id: String) { removeSongs([id]) }
+
+    /// Quita canciones de la biblioteca (no se borran de Telegram) y recuerda no volver a agregarlas.
+    func removeSongs(_ ids: [String], quiet: Bool = false) {
+        let idSet = Set(ids)
+        guard !idSet.isEmpty else { return }
+        for id in idSet {
+            removeDownload(id)
+            ArtworkCache.shared.remove(id)
+        }
+        LyricsStore.shared.delete(Array(idSet))
+        let removed = songs.filter { idSet.contains($0.id) }
+        excluded.append(contentsOf: removed.map { song -> Song in
+            var copy = song
+            copy.localFileName = nil
+            return copy
+        })
+        songs.removeAll { idSet.contains($0.id) }
+        for i in playlists.indices { playlists[i].songIds.removeAll { idSet.contains($0) } }
+        recent.removeAll { idSet.contains($0) }
+        favorites.subtract(idSet)
         scheduleSave()
+        if !quiet {
+            AppState.shared.showToast(removed.count == 1 ? "Se quitó de tu biblioteca" : "Se quitaron \(songCountText(removed.count))")
+        }
+    }
+
+    func restoreExcluded(_ ids: [String]) {
+        let idSet = Set(ids)
+        let restored = excluded.filter { idSet.contains($0.id) }
+        excluded.removeAll { idSet.contains($0.id) }
+        merge(restored)
+        AppState.shared.showToast("Se restauraron \(songCountText(restored.count))")
+    }
+
+    func clearExcluded() {
+        excluded.removeAll()
+        scheduleSave()
+    }
+
+    // MARK: - Favoritas
+
+    func isFavorite(_ id: String) -> Bool { favorites.contains(id) }
+
+    var favoritesPlaylist: Playlist? { playlists.first { $0.isFavorites } }
+
+    func toggleFavorite(_ song: Song) {
+        setFavorite([song.id], !favorites.contains(song.id))
+    }
+
+    func setFavorite(_ ids: [String], _ value: Bool) {
+        let idSet = Set(ids)
+        guard !idSet.isEmpty else { return }
+        if value {
+            let wasEmpty = favorites.isEmpty && favoritesPlaylist == nil
+            favorites.formUnion(idSet)
+            let playlistId = ensureFavoritesPlaylist()
+            addSongs(ids, to: playlistId, quiet: true)
+            let list = ids.compactMap { song($0) }
+            if UserDefaults.standard.bool(forKey: Pref.favoritesAutoDownload) {
+                for s in list {
+                    if s.isDownloaded {
+                        Task { await LyricsStore.shared.saveForOffline(s) }
+                    } else if TelegramService.shared.isReady {
+                        download(s)
+                    }
+                }
+            }
+            if wasEmpty {
+                AppState.shared.showToast("Se creó tu playlist «Favoritas». Tus favoritas se descargan para escucharlas sin conexión.")
+            } else {
+                AppState.shared.showToast(idSet.count == 1 ? "Agregada a Favoritas" : "\(songCountText(idSet.count)) agregadas a Favoritas")
+            }
+        } else {
+            favorites.subtract(idSet)
+            if let i = playlists.firstIndex(where: { $0.isFavorites }) {
+                playlists[i].songIds.removeAll { idSet.contains($0) }
+                playlists[i].updatedAt = Date()
+            }
+            AppState.shared.showToast("Quitada de Favoritas")
+        }
+        scheduleSave()
+    }
+
+    @discardableResult
+    private func ensureFavoritesPlaylist() -> UUID {
+        if let existing = favoritesPlaylist { return existing.id }
+        let now = Date()
+        let playlist = Playlist(
+            id: UUID(),
+            name: "Favoritas",
+            details: "Tus canciones con ❤️, listas para escuchar sin conexión.",
+            songIds: Array(favorites).filter { song($0) != nil },
+            createdAt: now,
+            updatedAt: now,
+            coverKey: nil,
+            kind: PlaylistKind.favorites
+        )
+        playlists.insert(playlist, at: 0)
+        return playlist.id
     }
 
     // MARK: - Chats de origen
@@ -224,7 +613,7 @@ final class LibraryStore: ObservableObject {
 
     func addSource(_ chat: TGChat) {
         guard !isSource(chat.id) else { return }
-        sources.append(SourceChat(id: chat.id, title: chat.title, kind: chat.kind))
+        sources.append(SourceChat(id: chat.id, title: chat.title, kind: chat.kind, photoFileId: chat.photoFileId, isSavedMessages: chat.isSavedMessages))
         scheduleSave()
     }
 
@@ -236,6 +625,8 @@ final class LibraryStore: ObservableObject {
             songs.removeAll { idSet.contains($0.id) }
             for i in playlists.indices { playlists[i].songIds.removeAll { idSet.contains($0) } }
             recent.removeAll { idSet.contains($0) }
+            favorites.subtract(idSet)
+            LyricsStore.shared.delete(ids)
         }
         scheduleSave()
     }
@@ -247,10 +638,18 @@ final class LibraryStore: ObservableObject {
     // MARK: - Playlists
 
     @discardableResult
-    func createPlaylist(name: String, details: String = "", songIds: [String] = []) -> Playlist {
+    func createPlaylist(name: String, details: String = "", songIds: [String] = [], cover: UIImage? = nil, kind: String? = nil) -> Playlist {
         let now = Date()
-        let playlist = Playlist(id: UUID(), name: name.trimmed, details: details.trimmed, songIds: uniqued(songIds), createdAt: now, updatedAt: now)
-        playlists.insert(playlist, at: 0)
+        let id = UUID()
+        var coverKey: String?
+        if let cover {
+            let key = "playlist-\(id.uuidString)"
+            ArtworkCache.shared.store(cover.resized(maxSide: 900), for: key)
+            coverKey = key
+        }
+        let playlist = Playlist(id: id, name: name.trimmed, details: details.trimmed, songIds: uniqued(songIds), createdAt: now, updatedAt: now, coverKey: coverKey, kind: kind)
+        let insertAt = playlists.first?.isFavorites == true ? 1 : 0
+        playlists.insert(playlist, at: min(insertAt, playlists.count))
         scheduleSave()
         return playlist
     }
@@ -264,35 +663,66 @@ final class LibraryStore: ObservableObject {
         scheduleSave()
     }
 
+    func setPlaylistCover(_ id: UUID, image: UIImage?) {
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        let key = "playlist-\(id.uuidString)"
+        if let image {
+            ArtworkCache.shared.store(image.resized(maxSide: 900), for: key)
+            playlists[i].coverKey = key
+        } else {
+            ArtworkCache.shared.remove(key)
+            playlists[i].coverKey = nil
+        }
+        playlists[i].updatedAt = Date()
+        scheduleSave()
+    }
+
     func deletePlaylist(_ id: UUID) {
-        playlists.removeAll { $0.id == id }
+        deletePlaylists([id])
+    }
+
+    func deletePlaylists(_ ids: [UUID]) {
+        let idSet = Set(ids)
+        for p in playlists where idSet.contains(p.id) {
+            if let key = p.coverKey { ArtworkCache.shared.remove(key) }
+        }
+        playlists.removeAll { idSet.contains($0.id) }
         scheduleSave()
     }
 
     func deletePlaylists(at offsets: IndexSet) {
-        playlists.remove(atOffsets: offsets)
-        scheduleSave()
+        let ids = offsets.compactMap { playlists.indices.contains($0) ? playlists[$0].id : nil }
+        deletePlaylists(ids)
     }
 
     /// Agrega canciones a una playlist, sin duplicados. Devuelve cuántas se agregaron.
     @discardableResult
-    func addSongs(_ ids: [String], to playlistId: UUID) -> Int {
+    func addSongs(_ ids: [String], to playlistId: UUID, quiet: Bool = true) -> Int {
         guard let i = playlists.firstIndex(where: { $0.id == playlistId }) else { return 0 }
         let existing = Set(playlists[i].songIds)
         let toAdd = uniqued(ids).filter { !existing.contains($0) }
         playlists[i].songIds.append(contentsOf: toAdd)
         playlists[i].updatedAt = Date()
+        if playlists[i].isFavorites {
+            favorites.formUnion(toAdd)
+        }
         scheduleSave()
         return toAdd.count
     }
 
     func removeFromPlaylist(_ playlistId: UUID, at offsets: IndexSet) {
         guard let i = playlists.firstIndex(where: { $0.id == playlistId }) else { return }
-        // Los índices se refieren a las canciones visibles (las que existen en la biblioteca).
         let visibleIds = songs(in: playlists[i]).map(\.id)
         let toRemove = Set(offsets.compactMap { visibleIds.indices.contains($0) ? visibleIds[$0] : nil })
+        removeFromPlaylist(playlistId, ids: Array(toRemove))
+    }
+
+    func removeFromPlaylist(_ playlistId: UUID, ids: [String]) {
+        guard let i = playlists.firstIndex(where: { $0.id == playlistId }) else { return }
+        let toRemove = Set(ids)
         playlists[i].songIds.removeAll { toRemove.contains($0) }
         playlists[i].updatedAt = Date()
+        if playlists[i].isFavorites { favorites.subtract(toRemove) }
         scheduleSave()
     }
 
@@ -303,6 +733,25 @@ final class LibraryStore: ObservableObject {
         playlists[i].songIds = visibleIds
         playlists[i].updatedAt = Date()
         scheduleSave()
+    }
+
+    var mostPlayedPlaylist: Playlist? { playlists.first { $0.isMostPlayed } }
+
+    func createMostPlayedPlaylist(name: String, cover: UIImage?) {
+        let ids = heavyRotation.map(\.id)
+        if let existing = mostPlayedPlaylist {
+            deletePlaylists([existing.id])
+        }
+        let playlist = createPlaylist(name: name.trimmed.isEmpty ? "Mis más escuchadas" : name, details: "Las canciones que más has escuchado.", songIds: ids, cover: cover, kind: PlaylistKind.mostPlayed)
+        AppState.shared.showToast("Playlist «\(playlist.name)» creada con \(songCountText(ids.count))")
+    }
+
+    func refreshMostPlayedPlaylist() {
+        guard let i = playlists.firstIndex(where: { $0.isMostPlayed }) else { return }
+        playlists[i].songIds = heavyRotation.map(\.id)
+        playlists[i].updatedAt = Date()
+        scheduleSave()
+        AppState.shared.showToast("Playlist «\(playlists[i].name)» actualizada")
     }
 
     private func uniqued(_ ids: [String]) -> [String] {
@@ -341,7 +790,7 @@ final class LibraryStore: ObservableObject {
         AppState.shared.showToast("Descargando \(songCountText(candidates.count))…")
     }
 
-    func downloadAll() { download(songs) }
+    func downloadAll() { download(library) }
 
     func cancelAllDownloads() {
         for id in pendingDownloads { downloadProgress[id] = nil }
@@ -376,7 +825,7 @@ final class LibraryStore: ObservableObject {
         downloadProgress[s.id] = nil
     }
 
-    /// Copia el archivo a "Música sin conexión" para escucharlo sin internet.
+    /// Copia el archivo a "Música sin conexión" para escucharlo sin internet (y guarda su letra).
     func saveOffline(songId: String, from source: URL) throws {
         guard let s = song(songId) else { return }
         if s.isDownloaded, localURL(for: songId) != nil { return }
@@ -392,13 +841,22 @@ final class LibraryStore: ObservableObject {
         if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
         try fm.copyItem(at: source, to: destination)
         update(songId) { $0.localFileName = name }
-        Task { await self.enrichMetadata(id: songId, url: destination) }
+        Task {
+            await self.enrichMetadata(id: songId, url: destination)
+            if UserDefaults.standard.bool(forKey: Pref.lyricsWithDownloads), let updated = self.song(songId) {
+                await LyricsStore.shared.saveForOffline(updated)
+            }
+        }
     }
 
     func removeDownload(_ id: String) {
         guard let s = song(id), let name = s.localFileName else { return }
         try? FileManager.default.removeItem(at: Paths.offlineDir.appendingPathComponent(name))
         update(id) { $0.localFileName = nil }
+    }
+
+    func removeDownloads(_ ids: [String]) {
+        for id in ids { removeDownload(id) }
     }
 
     func removeAllDownloads() {
@@ -410,12 +868,64 @@ final class LibraryStore: ObservableObject {
         return await Task.detached(priority: .utility) { Paths.directorySize(url) }.value
     }
 
-    /// Lee las etiquetas del archivo (álbum, portada, duración real).
+    /// Libera espacio: caché de Telegram, portadas que ya no se usan y letras de canciones sin descargar.
+    func lighten() async -> Int64 {
+        let before = await totalAppSize()
+        await TelegramService.shared.clearTelegramCache()
+        let keep = Set(songs.map(\.id)).union(playlists.compactMap(\.coverKey))
+        let coversDir = Paths.coversDir
+        await Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            let files = (try? fm.contentsOfDirectory(at: coversDir, includingPropertiesForKeys: nil)) ?? []
+            for file in files {
+                let key = file.deletingPathExtension().lastPathComponent
+                if !keep.contains(key) && !key.hasPrefix("chat-") { try? fm.removeItem(at: file) }
+            }
+        }.value
+        let keepLyrics = Set(songs.filter { $0.isDownloaded || favorites.contains($0.id) }.map(\.id))
+        LyricsStore.shared.deleteAll(except: keepLyrics)
+        try? FileManager.default.removeItem(at: Paths.youtubeCacheFile)
+        let after = await totalAppSize()
+        return max(0, before - after)
+    }
+
+    /// Borra las portadas guardadas de canciones sin descargar (se vuelven a bajar cuando las veas).
+    func clearCoverCache() async {
+        let keep = Set(songs.filter { $0.isDownloaded }.map(\.id)).union(playlists.compactMap(\.coverKey))
+        let coversDir = Paths.coversDir
+        await Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            let files = (try? fm.contentsOfDirectory(at: coversDir, includingPropertiesForKeys: nil)) ?? []
+            for file in files {
+                let key = file.deletingPathExtension().lastPathComponent
+                if !keep.contains(key) { try? fm.removeItem(at: file) }
+            }
+        }.value
+        for id in songs.filter({ !$0.isDownloaded && $0.hasCover }).map(\.id) {
+            ArtworkCache.shared.forget(id)
+        }
+        var list = songs
+        for i in list.indices where !list[i].isDownloaded { list[i].hasCover = false }
+        songs = list
+        scheduleSave()
+    }
+
+    func totalAppSize() async -> Int64 {
+        let dirs = [Paths.offlineDir, Paths.coversDir, Paths.lyricsDir, Paths.tdlibFiles]
+        let telegramCache = await TelegramService.shared.telegramCacheSize()
+        let local = await Task.detached(priority: .utility) {
+            dirs.dropLast().reduce(Int64(0)) { $0 + Paths.directorySize($1) }
+        }.value
+        return local + telegramCache
+    }
+
+    /// Lee las etiquetas del archivo (álbum, género, portada, duración real).
     private func enrichMetadata(id: String, url: URL) async {
         let asset = AVURLAsset(url: url)
         var title: String?
         var artist: String?
         var album: String?
+        var genre: String?
         var artwork: Data?
         if let items = try? await asset.load(.commonMetadata) {
             for item in items {
@@ -431,6 +941,18 @@ final class LibraryStore: ObservableObject {
                 }
             }
         }
+        if genre == nil, let all = try? await asset.load(.metadata) {
+            let identifiers: [AVMetadataIdentifier] = [
+                .id3MetadataContentType, .iTunesMetadataUserGenre, .quickTimeMetadataGenre,
+            ]
+            for identifier in identifiers {
+                if let item = AVMetadataItem.metadataItems(from: all, filteredByIdentifier: identifier).first,
+                   let value = try? await item.load(.stringValue), !value.trimmed.isEmpty {
+                    genre = value
+                    break
+                }
+            }
+        }
         let duration = try? await asset.load(.duration)
 
         update(id) { s in
@@ -438,10 +960,32 @@ final class LibraryStore: ObservableObject {
             if s.title == Song.untitled, let title, !title.trimmed.isEmpty { s.title = title.trimmed }
             if s.artist == Song.unknownArtist, let artist, !artist.trimmed.isEmpty { s.artist = artist.trimmed }
             if let duration, duration.seconds.isFinite, duration.seconds > 0 { s.duration = duration.seconds }
+            if let genre, let clean = LibraryStore.cleanGenre(genre) { s.genre = clean }
         }
         if let artwork, let image = UIImage(data: artwork) {
-            ArtworkCache.shared.store(image, for: id)
+            ArtworkCache.shared.store(image.resized(maxSide: 900), for: id)
             update(id) { $0.hasCover = true }
         }
+    }
+
+    private static let id3Genres: [Int: String] = [
+        0: "Blues", 1: "Classic Rock", 2: "Country", 3: "Dance", 4: "Disco", 5: "Funk", 6: "Grunge", 7: "Hip-Hop",
+        8: "Jazz", 9: "Metal", 10: "New Age", 11: "Oldies", 12: "Otro", 13: "Pop", 14: "R&B", 15: "Rap", 16: "Reggae",
+        17: "Rock", 18: "Techno", 20: "Alternativo", 24: "Soundtrack", 26: "Ambient", 32: "Clásica", 35: "House",
+        52: "Electrónica", 66: "New Wave", 79: "Hard Rock", 86: "Latina", 88: "Celta", 98: "Easy Listening",
+        113: "Tango", 114: "Samba", 125: "Dance Hall", 143: "Salsa", 144: "Thrash Metal", 191: "Regional Mexicano",
+    ]
+
+    /// Limpia géneros tipo "(13)" o "13" de las etiquetas ID3.
+    static func cleanGenre(_ raw: String) -> String? {
+        var text = raw.trimmed
+        if text.hasPrefix("("), let close = text.firstIndex(of: ")") {
+            let number = String(text[text.index(after: text.startIndex)..<close])
+            let rest = String(text[text.index(after: close)...]).trimmed
+            if !rest.isEmpty { return rest }
+            text = number
+        }
+        if let number = Int(text) { return id3Genres[number] }
+        return text.isEmpty ? nil : text
     }
 }

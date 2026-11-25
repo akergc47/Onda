@@ -1,13 +1,24 @@
 import SwiftUI
 
+/// Ecualizador como hoja (desde el reproductor).
 struct EqualizerView: View {
+    var body: some View {
+        NavigationStack {
+            EqualizerPanel(showsDoneButton: true)
+        }
+    }
+}
+
+/// Contenido del ecualizador (se usa en el reproductor y en Configuración).
+struct EqualizerPanel: View {
+    var showsDoneButton = false
+
     @EnvironmentObject private var player: AudioPlayer
     @Environment(\.dismiss) private var dismiss
     @State private var showSave = false
     @State private var presetName = ""
 
     var body: some View {
-        NavigationStack {
             VStack(spacing: 18) {
                 Toggle(isOn: $player.eqEnabled) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -58,7 +69,9 @@ struct EqualizerView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("OK") { dismiss() }.fontWeight(.semibold)
+                    if showsDoneButton {
+                        Button("OK") { dismiss() }.fontWeight(.semibold)
+                    }
                 }
             }
             .alert("Guardar preset", isPresented: $showSave) {
@@ -68,7 +81,6 @@ struct EqualizerView: View {
             } message: {
                 Text("Guarda tu ajuste actual para usarlo después.")
             }
-        }
     }
 
     private var currentPresetName: String {

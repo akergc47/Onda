@@ -82,25 +82,43 @@ struct ArtworkView: View {
 
 // MARK: - Fila de canción
 
+struct SelectionCircle: View {
+    let selected: Bool
+
+    var body: some View {
+        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+            .font(.title3)
+            .foregroundStyle(selected ? Theme.accent : Color.secondary.opacity(0.55))
+            .contentTransition(.symbolEffect(.replace))
+    }
+}
+
 struct SongRow: View {
     let song: Song
     var showArtwork = true
+    /// nil = modo normal; true/false = modo selección.
+    var selected: Bool? = nil
 
     @EnvironmentObject private var player: AudioPlayer
     @EnvironmentObject private var store: LibraryStore
+    @Environment(\.compactUI) private var compact
 
     private var isCurrent: Bool { player.current?.id == song.id }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: compact ? 10 : 12) {
+            if let selected {
+                SelectionCircle(selected: selected)
+            }
             if showArtwork {
-                ArtworkView(song: song, size: 50, cornerRadius: 6)
+                let side: CGFloat = compact ? 40 : 50
+                ArtworkView(song: song, size: side, cornerRadius: compact ? 5 : 6)
                     .overlay {
                         if isCurrent {
                             ZStack {
                                 Color.black.opacity(0.45)
                                 Image(systemName: "waveform")
-                                    .font(.system(size: 18, weight: .bold))
+                                    .font(.system(size: compact ? 14 : 18, weight: .bold))
                                     .foregroundStyle(Color.white)
                                     .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
                             }
@@ -108,19 +126,24 @@ struct SongRow: View {
                         }
                     }
             }
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: compact ? 1 : 3) {
                 Text(song.title)
-                    .font(.body)
+                    .font(compact ? .subheadline : .body)
                     .foregroundStyle(isCurrent ? Theme.accent : Color.primary)
                     .lineLimit(1)
                 HStack(spacing: 4) {
+                    if store.isFavorite(song.id) {
+                        Image(systemName: "heart.fill")
+                            .font(.caption2)
+                            .foregroundStyle(Theme.accent)
+                    }
                     if song.isDownloaded {
                         Image(systemName: "arrow.down.circle.fill")
                             .font(.caption2)
                             .foregroundStyle(Color.secondary)
                     }
                     Text(song.artist)
-                        .font(.subheadline)
+                        .font(compact ? .caption : .subheadline)
                         .foregroundStyle(Color.secondary)
                         .lineLimit(1)
                 }
@@ -129,17 +152,19 @@ struct SongRow: View {
             if let progress = store.downloadProgress[song.id] {
                 DownloadRing(progress: progress)
             }
-            Menu {
-                SongMenuItems(song: song)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(Color.secondary)
-                    .frame(width: 34, height: 34)
-                    .contentShape(Rectangle())
+            if selected == nil {
+                Menu {
+                    SongMenuItems(song: song)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.secondary)
+                        .frame(width: compact ? 28 : 34, height: compact ? 28 : 34)
+                        .contentShape(Rectangle())
+                }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, compact ? 0 : 2)
         .contentShape(Rectangle())
     }
 }
@@ -154,6 +179,12 @@ struct SongMenuItems: View {
     @EnvironmentObject private var app: AppState
 
     var body: some View {
+        let favorite = store.isFavorite(song.id)
+        Button {
+            store.toggleFavorite(song)
+        } label: {
+            Label(favorite ? "Quitar de Favoritas" : "Me gusta", systemImage: favorite ? "heart.slash" : "heart")
+        }
         Button {
             player.playNext(song)
         } label: {
@@ -168,7 +199,7 @@ struct SongMenuItems: View {
             if let onAddToPlaylist {
                 onAddToPlaylist(song)
             } else {
-                app.songForPlaylist = song
+                app.songsForPlaylist = [song]
             }
         } label: {
             Label("Agregar a una playlist…", systemImage: "text.badge.plus")
@@ -225,11 +256,12 @@ struct DownloadRing: View {
 struct MiniPlayerBar: View {
     @EnvironmentObject private var player: AudioPlayer
     @EnvironmentObject private var app: AppState
+    @Environment(\.compactUI) private var compact
 
     var body: some View {
         if let song = player.current {
             HStack(spacing: 12) {
-                ArtworkView(song: song, size: 42, cornerRadius: 8)
+                ArtworkView(song: song, size: compact ? 36 : 42, cornerRadius: 8)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(song.title)
                         .font(.subheadline.weight(.semibold))
@@ -248,7 +280,7 @@ struct MiniPlayerBar: View {
                             player.togglePlay()
                         } label: {
                             Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.title2)
+                                .font(compact ? .title3 : .title2)
                                 .contentTransition(.symbolEffect(.replace))
                         }
                     }
@@ -258,7 +290,7 @@ struct MiniPlayerBar: View {
                     player.next()
                 } label: {
                     Image(systemName: "forward.fill")
-                        .font(.title3)
+                        .font(compact ? .body : .title3)
                         .frame(width: 38, height: 38)
                 }
             }
@@ -266,7 +298,7 @@ struct MiniPlayerBar: View {
             .foregroundStyle(Color.primary)
             .padding(.leading, 8)
             .padding(.trailing, 12)
-            .padding(.vertical, 8)
+            .padding(.vertical, compact ? 5 : 8)
             .background(.ultraThinMaterial, in: Capsule())
             .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
             .shadow(color: Color.black.opacity(0.22), radius: 14, y: 5)
@@ -344,60 +376,137 @@ struct PlayShuffleButtons: View {
 struct LibraryRowLabel: View {
     let icon: String
     let title: String
+    var count: Int? = nil
+
+    @Environment(\.compactUI) private var compact
 
     var body: some View {
-        HStack(spacing: 18) {
+        HStack(spacing: compact ? 14 : 18) {
             Image(systemName: icon)
-                .font(.title2)
+                .font(compact ? .title3 : .title2)
                 .foregroundStyle(Theme.accent)
-                .frame(width: 34)
+                .frame(width: compact ? 26 : 34)
             Text(title)
-                .font(.title3)
+                .font(compact ? .body : .title3)
+            Spacer()
+            if let count, count > 0 {
+                Text("\(count)")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.secondary)
+            }
         }
-        .padding(.vertical, 9)
+        .padding(.vertical, compact ? 3 : 9)
     }
 }
 
+/// Portada de playlist: la que subiste, o tu foto de perfil, o un mosaico.
 struct PlaylistCover: View {
     let playlist: Playlist
     var size: CGFloat? = nil
     var cornerRadius: CGFloat = 8
+    var showsName = false
 
     @EnvironmentObject private var store: LibraryStore
+    @ObservedObject private var profile = ProfileStore.shared
+    @State private var custom: UIImage? = nil
 
     var body: some View {
-        let songs = Array(store.songs(in: playlist).prefix(4))
         Rectangle()
             .fill(Color.clear)
             .aspectRatio(1, contentMode: .fit)
             .frame(width: size, height: size)
-            .overlay {
-                if songs.count >= 4 {
-                    VStack(spacing: 0) {
-                        HStack(spacing: 0) {
-                            ArtworkView(song: songs[0], cornerRadius: 0)
-                            ArtworkView(song: songs[1], cornerRadius: 0)
-                        }
-                        HStack(spacing: 0) {
-                            ArtworkView(song: songs[2], cornerRadius: 0)
-                            ArtworkView(song: songs[3], cornerRadius: 0)
-                        }
-                    }
-                } else if let first = songs.first {
-                    ArtworkView(song: first, cornerRadius: 0)
-                } else {
-                    ZStack {
-                        Theme.accentGradient
-                        GeometryReader { geo in
-                            Image(systemName: "music.note.list")
-                                .font(.system(size: geo.size.width * 0.34, weight: .semibold))
-                                .foregroundStyle(Color.white)
-                                .frame(width: geo.size.width, height: geo.size.height)
-                        }
-                    }
+            .overlay { content }
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .task(id: coverKey) { await loadCustom() }
+    }
+
+    private var coverKey: String {
+        "\(playlist.coverKey ?? "-")|\(playlist.updatedAt.timeIntervalSince1970)"
+    }
+
+    private func loadCustom() async {
+        guard let key = playlist.coverKey else {
+            custom = nil
+            return
+        }
+        custom = await ArtworkCache.shared.load(key)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let custom {
+            Image(uiImage: custom).resizable().scaledToFill()
+        } else if playlist.isFavorites {
+            SpecialCoverArt(icon: "heart.fill", title: "Favoritas", colors: [Color(red: 1.0, green: 0.35, blue: 0.48), Color(red: 0.62, green: 0.16, blue: 0.62)])
+        } else if playlist.isMostPlayed {
+            SpecialCoverArt(icon: "flame.fill", title: "Top", colors: [Color(red: 1.0, green: 0.58, blue: 0.24), Color(red: 0.90, green: 0.20, blue: 0.38)])
+        } else if let photo = profile.image {
+            ZStack(alignment: .bottomLeading) {
+                Image(uiImage: photo).resizable().scaledToFill()
+                if showsName {
+                    LinearGradient(colors: [Color.clear, Color.black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
+                    Text(playlist.name)
+                        .font(.headline)
+                        .foregroundStyle(Color.white)
+                        .lineLimit(2)
+                        .padding(12)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        } else {
+            mosaic
+        }
+    }
+
+    @ViewBuilder
+    private var mosaic: some View {
+        let songs = Array(store.songs(in: playlist).prefix(4))
+        if songs.count >= 4 {
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    ArtworkView(song: songs[0], cornerRadius: 0)
+                    ArtworkView(song: songs[1], cornerRadius: 0)
+                }
+                HStack(spacing: 0) {
+                    ArtworkView(song: songs[2], cornerRadius: 0)
+                    ArtworkView(song: songs[3], cornerRadius: 0)
+                }
+            }
+        } else if let first = songs.first {
+            ArtworkView(song: first, cornerRadius: 0)
+        } else {
+            SpecialCoverArt(icon: "music.note.list", title: nil, colors: [Color(red: 1.0, green: 0.36, blue: 0.42), Color(red: 0.86, green: 0.10, blue: 0.40)])
+        }
+    }
+}
+
+/// Portada diseñada (Favoritas, Más escuchadas, playlist vacía).
+struct SpecialCoverArt: View {
+    let icon: String
+    let title: String?
+    let colors: [Color]
+
+    var body: some View {
+        GeometryReader { geo in
+            let side = min(geo.size.width, geo.size.height)
+            ZStack {
+                LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+                Circle()
+                    .fill(Color.white.opacity(0.12))
+                    .frame(width: side * 0.9)
+                    .offset(x: side * 0.32, y: -side * 0.3)
+                VStack(spacing: side * 0.04) {
+                    Image(systemName: icon)
+                        .font(.system(size: side * 0.32, weight: .bold))
+                    if let title, side > 70 {
+                        Text(title)
+                            .font(.system(size: side * 0.11, weight: .heavy, design: .rounded))
+                            .textCase(.uppercase)
+                    }
+                }
+                .foregroundStyle(Color.white)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
     }
 }
 
@@ -430,7 +539,6 @@ struct AvatarView: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
-                    .blur(radius: 1)
             } else {
                 LinearGradient(colors: Theme.palette(for: name), startPoint: .topLeading, endPoint: .bottomTrailing)
                 if let systemIcon {
@@ -450,6 +558,64 @@ struct AvatarView: View {
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
+    }
+}
+
+/// Tu foto de perfil (nítida): la de Telegram o la que subiste.
+struct ProfileAvatar: View {
+    var size: CGFloat = 34
+
+    @ObservedObject private var profile = ProfileStore.shared
+    @EnvironmentObject private var telegram: TelegramService
+
+    var body: some View {
+        Group {
+            if let image = profile.image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                AvatarView(mini: nil, name: telegram.userName.isEmpty ? "Onda" : telegram.userName, size: size)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+    }
+}
+
+/// Foto real de un chat de Telegram.
+struct ChatAvatar: View {
+    let chatId: Int64
+    let title: String
+    var photoFileId: Int? = nil
+    var miniThumb: String? = nil
+    var isSavedMessages = false
+    var size: CGFloat = 44
+
+    @State private var image: UIImage? = nil
+
+    var body: some View {
+        Group {
+            if isSavedMessages {
+                ZStack {
+                    LinearGradient(colors: [Color(red: 0.33, green: 0.65, blue: 0.98), Color(red: 0.16, green: 0.42, blue: 0.86)], startPoint: .top, endPoint: .bottom)
+                    Image(systemName: "bookmark.fill")
+                        .font(.system(size: size * 0.42, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                }
+            } else if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                AvatarView(mini: miniThumb, name: title, size: size)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .task(id: chatId) {
+            guard !isSavedMessages else { return }
+            image = await TelegramService.shared.chatPhoto(chatId: chatId, fileId: photoFileId)
+        }
     }
 }
 

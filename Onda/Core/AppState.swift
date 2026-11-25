@@ -1,13 +1,32 @@
 import SwiftUI
 import UIKit
 
+/// Pantallas dentro de la pestaña Configuración.
+enum SettingsRoute: Hashable {
+    case telegram
+    case equalizer
+    case lyrics
+    case storage
+    case downloads
+    case duplicates
+    case removed
+    case youtube
+    case appearance
+}
+
+/// Grupo de canciones para agregar a una playlist (desde menús o selección múltiple).
+struct SongBatch: Identifiable {
+    let id = UUID()
+    let songs: [Song]
+}
+
 /// Estado de navegación global (pestaña activa, reproductor abierto, avisos).
 @MainActor
 final class AppState: ObservableObject {
     static let shared = AppState()
 
     enum Tab: Hashable {
-        case home, telegram, library, search
+        case home, youtube, library, search, settings
     }
 
     struct Toast: Identifiable, Equatable {
@@ -18,13 +37,26 @@ final class AppState: ObservableObject {
 
     @Published var tab: Tab
     @Published var showPlayer = false
-    @Published var songForPlaylist: Song?
+    @Published var playlistBatch: SongBatch?
     @Published var toast: Toast?
+    @Published var settingsPath: [SettingsRoute] = []
 
     private var toastTask: Task<Void, Never>?
 
     private init() {
         tab = LibraryStore.shared.songs.isEmpty ? .home : .library
+    }
+
+    /// Abre la hoja "Agregar a playlist" con estas canciones.
+    var songsForPlaylist: [Song]? {
+        get { playlistBatch?.songs }
+        set { playlistBatch = newValue.map { SongBatch(songs: $0) } }
+    }
+
+    /// Lleva a Configuración › una pantalla concreta.
+    func openSettings(_ route: SettingsRoute? = nil) {
+        tab = .settings
+        if let route { settingsPath = [route] }
     }
 
     func showToast(_ text: String, isError: Bool = false) {
@@ -78,6 +110,11 @@ final class ArtworkCache: @unchecked Sendable {
             try? data.write(to: url, options: .atomic)
         }
         memory.setObject(image, forKey: id as NSString)
+    }
+
+    /// Olvida la imagen en memoria (sin borrar el archivo).
+    func forget(_ id: String) {
+        memory.removeObject(forKey: id as NSString)
     }
 
     func remove(_ id: String) {

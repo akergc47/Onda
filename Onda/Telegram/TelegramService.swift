@@ -26,6 +26,7 @@ final class TelegramService: ObservableObject {
     @Published private(set) var userName = ""
     @Published private(set) var userPhone = ""
     @Published private(set) var userMini: String?
+    @Published private(set) var userUsername = ""
 
     @Published private(set) var chats: [TGChat] = []
     @Published private(set) var isLoadingChats = false
@@ -33,13 +34,16 @@ final class TelegramService: ObservableObject {
     @Published private(set) var isSyncing = false
     @Published private(set) var syncStatus = ""
     @Published private(set) var lastSync: Date?
+    @Published private(set) var skippedUnsupported = 0
 
     private var client: TDClient?
     private var myUserId: Int64 = 0
     private var progressHandlers: [Int: (Double) -> Void] = [:]
     private var coverInFlight: Set<String> = []
     private var coverFailed: Set<String> = []
+    private var chatPhotoInFlight: Set<Int64> = []
     private var didAutoSync = false
+    private var profileDownloadInFlight = false
 
     var apiId: Int { UserDefaults.standard.integer(forKey: "tg.apiId") }
     var apiHash: String { UserDefaults.standard.string(forKey: "tg.apiHash") ?? "" }
@@ -141,7 +145,9 @@ final class TelegramService: ObservableObject {
             userName = ""
             userPhone = ""
             userMini = nil
+            userUsername = ""
             myUserId = 0
+            ProfileStore.shared.clearTelegramPhoto()
             if hasCredentials { start() } else { authState = .noCredentials }
         default:
             break
@@ -278,6 +284,90 @@ final class TelegramService: ObservableObject {
         let phone = user.str("phone_number")
         userPhone = phone.isEmpty ? "" : "+\(phone)"
         userMini = user.obj("profile_photo")?.obj("minithumbnail")?.str("data").nilIfEmpty
+        userUsername = (user.obj("usernames")?["active_usernames"] as? [String])?.first ?? ""
+        updateProfilePhoto(user.obj("profile_photo"))
+    }
+
+    /// Descarga la foto de perfil actual de Telegram (nítida) cuando cambia.
+    private func updateProfilePhoto(_ photo: TDObject?) {
+        guard let photo, let big = photo.obj("big") ?? photo.obj("small") else {
+            ProfileStore.shared.clearTelegramPhoto()
+            return
+        }
+        let unique = big.obj("remote")?.str("unique_id") ?? ""
+        let fileId = big.int("id")
+        if !unique.isEmpty, unique == ProfileStore.shared.storedTelegramUniqueId { return }
+        guard !profileDownloadInFlight, fileId != 0 else { return }
+        profileDownloadInFlight = true
+        Task {
+            defer { self.profileDownloadInFlight = false }
+            guard let url = try? await self.downloadFile(id: fileId, priority: 16, progress: nil),
+                  let data = try? Data(contentsOf: url) else { return }
+            ProfileStore.shared.setTelegramPhoto(data, uniqueId: unique)
+        }
+    }
+
+    /// Foto real de un chat (pequeña), guardada en la caché de portadas.
+    func chatPhoto(chatId: Int64, fileId: Int?) async -> UIImage? {
+        let key = "chat-\(chatId)"
+        if let cached = await ArtworkCache.shared.load(key) { return cached }
+        guard isReady, let fileId, fileId != 0, !chatPhotoInFlight.contains(chatId) else { return nil }
+        chatPhotoInFlight.insert(chatId)
+        defer { chatPhotoInFlight.remove(chatId) }
+        guard let url = try? await downloadFile(id: fileId, priority: 2, progress: nil),
+              let data = try? Data(contentsOf: url), let image = UIImage(data: data) else { return nil }
+        ArtworkCache.shared.store(image, for: key)
+        return image
+    }
+
+    /// Enlace para abrir el chat directamente en la app de Telegram.
+    func chatLink(for chatId: Int64) async -> URL? {
+        guard isReady, let chat = try? await send(["@type": "getChat", "chat_id": chatId]) else {
+            return URL(string: "tg://")
+        }
+        let type = chat.obj("type")
+        switch type?.tdType ?? "" {
+        case "chatTypePrivate":
+            let userId = type?.i64("user_id") ?? 0
+            if let user = try? await send(["@type": "getUser", "user_id": userId]),
+               let username = (user.obj("usernames")?["active_usernames"] as? [String])?.first {
+                return URL(string: "https://t.me/\(username)")
+            }
+            return URL(string: "tg://openmessage?user_id=\(userId)")
+        case "chatTypeSupergroup":
+            let supergroupId = type?.i64("supergroup_id") ?? 0
+            if let group = try? await send(["@type": "getSupergroup", "supergroup_id": supergroupId]),
+               let username = (group.obj("usernames")?["active_usernames"] as? [String])?.first {
+                return URL(string: "https://t.me/\(username)")
+            }
+            let lastMessageId = chat.obj("last_message")?.i64("id") ?? 0
+            if lastMessageId != 0,
+               let link = try? await send([
+                   "@type": "getMessageLink",
+                   "chat_id": chatId,
+                   "message_id": lastMessageId,
+                   "media_timestamp": 0,
+                   "for_album": false,
+                   "in_message_thread": false,
+               ]), let url = URL(string: link.str("link")), !link.str("link").isEmpty {
+                return url
+            }
+            return URL(string: "tg://privatepost?channel=\(supergroupId)&post=\(max(1, lastMessageId >> 20))")
+        default:
+            return URL(string: "tg://")
+        }
+    }
+
+    /// Manda un mensaje de texto (por ejemplo, un enlace de YouTube) a uno de tus chats.
+    func sendText(_ text: String, to chatId: Int64) async throws {
+        _ = try await send([
+            "@type": "sendMessage",
+            "chat_id": chatId,
+            "input_message_content": [
+                "@type": "inputMessageText",
+                "text": ["@type": "formattedText", "text": text] as TDObject,
+            ] as TDObject,
+        ])
     }
 
     func loadChats() async {
@@ -320,7 +410,8 @@ final class TelegramService: ObservableObject {
         if archived { kind += " · Archivado" }
         let title = chat.str("title").nilIfEmpty ?? "Chat sin nombre"
         let mini = chat.obj("photo")?.obj("minithumbnail")?.str("data").nilIfEmpty
-        return TGChat(id: chat.i64("id"), title: title, kind: kind, miniThumb: mini, isSavedMessages: false)
+        let photoId = chat.obj("photo")?.obj("small")?.int("id")
+        return TGChat(id: chat.i64("id"), title: title, kind: kind, miniThumb: mini, isSavedMessages: false, photoFileId: photoId)
     }
 
     private func savedMessagesChatId() async throws -> Int64 {
@@ -344,6 +435,7 @@ final class TelegramService: ObservableObject {
         isSyncing = true
         var total = 0
         var newCount = 0
+        skippedUnsupported = 0
         for source in sources {
             syncStatus = "Leyendo «\(source.title)»…"
             do {
@@ -363,6 +455,9 @@ final class TelegramService: ObservableObject {
         syncStatus = newCount > 0
             ? "Listo: \(songCountText(total)) en tus chats, \(newCount) nuevas."
             : "Listo: \(songCountText(total)) en tus chats."
+        if skippedUnsupported > 0 {
+            syncStatus += " Se omitieron \(skippedUnsupported) audios en formatos que el iPhone no reproduce (OGG, Opus o WMA)."
+        }
         if newCount > 0 {
             AppState.shared.showToast("Se agregaron \(songCountText(newCount)) a tu biblioteca")
         }
@@ -375,6 +470,7 @@ final class TelegramService: ObservableObject {
         }
 
         var found: [String: Song] = [:]
+        var unsupportedSeen = Set<String>()
         for filter in ["searchMessagesFilterAudio", "searchMessagesFilterDocument"] {
             var fromMessageId: Int64 = 0
             var pages = 0
@@ -392,8 +488,14 @@ final class TelegramService: ObservableObject {
                 let messages = response["messages"] as? [TDObject] ?? []
                 if messages.isEmpty { break }
                 for message in messages {
-                    if let song = Song.from(message: message, chatId: chatId, chatTitle: chatTitle) {
+                    switch Song.classify(message: message, chatId: chatId, chatTitle: chatTitle) {
+                    case .song(let song):
                         found[song.id] = song
+                    case .unsupported:
+                        let key = "\(chatId)_\(message.i64("id"))"
+                        if unsupportedSeen.insert(key).inserted { skippedUnsupported += 1 }
+                    case .notAudio:
+                        break
                     }
                 }
                 progress(found.count)

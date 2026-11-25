@@ -1,46 +1,45 @@
 import SwiftUI
 
-struct TelegramView: View {
+/// Pantalla de Telegram dentro de Configuración: inicio de sesión o cuenta conectada.
+struct TelegramConnectionView: View {
     @EnvironmentObject private var telegram: TelegramService
 
     var body: some View {
-        NavigationStack {
-            Group {
-                switch telegram.authState {
-                case .noCredentials:
-                    CredentialsForm()
-                case .starting:
-                    ProgressView("Conectando con Telegram…")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                case .waitPhone:
-                    PhoneForm()
-                case .waitCode(let info):
-                    CodeForm(info: info)
-                case .waitPassword(let hint):
-                    PasswordForm(hint: hint)
-                case .waitEmail:
-                    EmailForm()
-                case .waitEmailCode(let pattern):
-                    EmailCodeForm(pattern: pattern)
-                case .ready:
-                    TelegramAccountView()
-                case .loggingOut:
-                    ProgressView("Cerrando sesión…")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                case .unsupported(let message):
-                    ContentUnavailableView {
-                        Label("No se pudo iniciar sesión", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(message)
-                    } actions: {
-                        Button("Intentar de nuevo") { telegram.restartLogin() }
-                            .buttonStyle(.borderedProminent)
-                    }
+        Group {
+            switch telegram.authState {
+            case .noCredentials:
+                CredentialsForm()
+            case .starting:
+                ProgressView("Conectando con Telegram…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .waitPhone:
+                PhoneForm()
+            case .waitCode(let info):
+                CodeForm(info: info)
+            case .waitPassword(let hint):
+                PasswordForm(hint: hint)
+            case .waitEmail:
+                EmailForm()
+            case .waitEmailCode(let pattern):
+                EmailCodeForm(pattern: pattern)
+            case .ready:
+                TelegramAccountView()
+            case .loggingOut:
+                ProgressView("Cerrando sesión…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .unsupported(let message):
+                ContentUnavailableView {
+                    Label("No se pudo iniciar sesión", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button("Intentar de nuevo") { telegram.restartLogin() }
+                        .buttonStyle(.borderedProminent)
                 }
             }
-            .navigationTitle("Telegram")
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { MiniPlayerBar() }
+        .navigationTitle("Telegram")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -324,23 +323,24 @@ struct EmailCodeForm: View {
 struct TelegramAccountView: View {
     @EnvironmentObject private var telegram: TelegramService
     @EnvironmentObject private var store: LibraryStore
-    @AppStorage("settings.autoSync") private var autoSync = true
-    @AppStorage("settings.saveOnPlay") private var saveOnPlay = false
+    @Environment(\.openURL) private var openURL
+    @AppStorage(Pref.autoSync) private var autoSync = true
     @State private var showPicker = false
     @State private var confirmLogout = false
     @State private var cacheSize: Int64 = 0
     @State private var sourceToRemove: SourceChat? = nil
+    @State private var openingChat: Int64? = nil
 
     var body: some View {
         let counts = store.countBySource()
         List {
             Section {
                 HStack(spacing: 14) {
-                    AvatarView(mini: telegram.userMini, name: telegram.userName, size: 58)
+                    ProfileAvatar(size: 58)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(telegram.userName.isEmpty ? "Cuenta de Telegram" : telegram.userName)
                             .font(.title3.bold())
-                        Text(telegram.userPhone)
+                        Text(telegram.userUsername.isEmpty ? telegram.userPhone : "@\(telegram.userUsername) · \(telegram.userPhone)")
                             .font(.subheadline)
                             .foregroundStyle(Color.secondary)
                     }
@@ -354,14 +354,39 @@ struct TelegramAccountView: View {
 
             Section {
                 ForEach(store.sources) { source in
-                    HStack(spacing: 12) {
-                        AvatarView(mini: nil, name: source.title, size: 40, systemIcon: source.title == "Mensajes guardados" ? "bookmark.fill" : nil)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(source.title).lineLimit(1)
-                            Text("\(source.kind) · \(songCountText(counts[source.id] ?? 0))")
-                                .font(.footnote)
-                                .foregroundStyle(Color.secondary)
-                                .lineLimit(1)
+                    Button {
+                        open(source)
+                    } label: {
+                        HStack(spacing: 12) {
+                            ChatAvatar(chatId: source.id, title: source.title, photoFileId: source.photoFileId, isSavedMessages: source.isSavedMessages ?? (source.title == "Mensajes guardados"), size: 42)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(source.title)
+                                    .foregroundStyle(Color.primary)
+                                    .lineLimit(1)
+                                Text("\(source.kind) · \(songCountText(counts[source.id] ?? 0))")
+                                    .font(.footnote)
+                                    .foregroundStyle(Color.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            if openingChat == source.id {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "arrow.up.forward.app")
+                                    .foregroundStyle(Theme.accent)
+                            }
+                        }
+                    }
+                    .contextMenu {
+                        Button {
+                            open(source)
+                        } label: {
+                            Label("Abrir en Telegram", systemImage: "paperplane")
+                        }
+                        Button(role: .destructive) {
+                            sourceToRemove = source
+                        } label: {
+                            Label("Quitar de Onda", systemImage: "trash")
                         }
                     }
                     .swipeActions {
@@ -381,7 +406,7 @@ struct TelegramAccountView: View {
             } header: {
                 Text("Chats con tu música")
             } footer: {
-                Text("Elige el chat, grupo o canal donde guardas tus canciones (por ejemplo, «Mensajes guardados»). Se leen los audios y archivos de música.")
+                Text("Toca un chat para abrirlo en Telegram. Se leen solo los audios: videos, fotos y otros archivos se ignoran.")
             }
 
             Section {
@@ -406,24 +431,18 @@ struct TelegramAccountView: View {
                         .font(.footnote)
                         .foregroundStyle(Color.secondary)
                 }
-
+                Toggle(isOn: $autoSync) {
+                    Label("Sincronizar al abrir la app", systemImage: "bolt.horizontal.circle")
+                }
+                .tint(Theme.accent)
                 Button {
                     store.downloadAll()
                 } label: {
                     Label("Descargar todo para escuchar sin conexión", systemImage: "arrow.down.circle")
                 }
-                .disabled(store.songs.isEmpty)
-
-                Toggle(isOn: $autoSync) {
-                    Label("Sincronizar al abrir la app", systemImage: "bolt.horizontal.circle")
-                }
-                .tint(Theme.accent)
-                Toggle(isOn: $saveOnPlay) {
-                    Label("Guardar sin conexión al reproducir", systemImage: "arrow.down.to.line")
-                }
-                .tint(Theme.accent)
+                .disabled(store.library.isEmpty)
             } header: {
-                Text("Biblioteca")
+                Text("Sincronización")
             }
 
             Section {
@@ -446,6 +465,7 @@ struct TelegramAccountView: View {
             }
 
             Section {
+                Button("Cambiar api_id / api_hash") { telegram.resetCredentials() }
                 Button("Cerrar sesión de Telegram", role: .destructive) {
                     confirmLogout = true
                 }
@@ -477,6 +497,19 @@ struct TelegramAccountView: View {
             }
         }
     }
+
+    private func open(_ source: SourceChat) {
+        openingChat = source.id
+        Task {
+            let url = await telegram.chatLink(for: source.id) ?? URL(string: "tg://")
+            openingChat = nil
+            if let url {
+                openURL(url) { accepted in
+                    if !accepted { AppState.shared.showToast("Instala o abre la app de Telegram para ver este chat", isError: true) }
+                }
+            }
+        }
+    }
 }
 
 // MARK: - Selector de chats
@@ -496,7 +529,7 @@ struct ChatPickerView: View {
                     store.toggleSource(chat)
                 } label: {
                     HStack(spacing: 12) {
-                        AvatarView(mini: chat.miniThumb, name: chat.title, size: 46, systemIcon: chat.isSavedMessages ? "bookmark.fill" : nil)
+                        ChatAvatar(chatId: chat.id, title: chat.title, photoFileId: chat.photoFileId, miniThumb: chat.miniThumb, isSavedMessages: chat.isSavedMessages, size: 46)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(chat.title)
                                 .foregroundStyle(Color.primary)
@@ -507,9 +540,7 @@ struct ChatPickerView: View {
                                 .lineLimit(1)
                         }
                         Spacer()
-                        Image(systemName: store.isSource(chat.id) ? "checkmark.circle.fill" : "circle")
-                            .font(.title3)
-                            .foregroundStyle(store.isSource(chat.id) ? Theme.accent : Color.secondary.opacity(0.5))
+                        SelectionCircle(selected: store.isSource(chat.id))
                     }
                 }
             }

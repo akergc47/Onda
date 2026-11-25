@@ -194,10 +194,23 @@ final class AudioPlayer: ObservableObject {
     // MARK: - Reproducir
 
     /// Reproduce una lista empezando por la posición indicada.
-    func play(songs list: [Song], startAt start: Int = 0, shuffled: Bool = false) {
+    func play(songs input: [Song], startAt start: Int = 0, shuffled: Bool = false) {
+        guard !input.isEmpty else { return }
+        // Nunca repite la misma canción aunque esté en varios chats.
+        let startId = input.indices.contains(start) ? input[start].id : input[0].id
+        var list = input
+        if UserDefaults.standard.bool(forKey: Pref.hideDuplicates) {
+            var withStartFirst = input
+            if let pos = withStartFirst.firstIndex(where: { $0.id == startId }) {
+                let chosen = withStartFirst.remove(at: pos)
+                withStartFirst.insert(chosen, at: 0)
+            }
+            let unique = Set(LibraryStore.shared.removingDuplicates(withStartFirst).map(\.id))
+            list = input.filter { unique.contains($0.id) }
+        }
         guard !list.isEmpty else { return }
         originalQueue = list
-        let safeStart = min(max(0, start), list.count - 1)
+        let safeStart = list.firstIndex(where: { $0.id == startId }) ?? 0
         if shuffled {
             queue = list.shuffled()
             index = 0
@@ -534,7 +547,7 @@ final class AudioPlayer: ObservableObject {
         tickTask = Task {
             while !Task.isCancelled {
                 self.tick()
-                try? await Task.sleep(nanoseconds: 250_000_000)
+                try? await Task.sleep(nanoseconds: 200_000_000)
             }
         }
     }

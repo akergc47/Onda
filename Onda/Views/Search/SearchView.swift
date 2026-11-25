@@ -32,8 +32,14 @@ struct SearchView: View {
                     CategoryTile(title: "Todas las canciones", icon: "music.note", colors: [Color(red: 0.98, green: 0.32, blue: 0.44), Color(red: 0.70, green: 0.10, blue: 0.40)]) {
                         SongsListView(title: "Canciones")
                     }
+                    CategoryTile(title: "Favoritas", icon: "heart.fill", colors: [Color(red: 1.0, green: 0.38, blue: 0.55), Color(red: 0.62, green: 0.16, blue: 0.62)]) {
+                        SongsListView(title: "Favoritas", initialFilter: .favorites)
+                    }
+                    CategoryTile(title: "Géneros", icon: "guitars.fill", colors: [Color(red: 0.95, green: 0.75, blue: 0.25), Color(red: 0.85, green: 0.40, blue: 0.15)]) {
+                        GenresView()
+                    }
                     CategoryTile(title: "Descargadas", icon: "arrow.down.circle.fill", colors: [Color(red: 0.20, green: 0.75, blue: 0.55), Color(red: 0.05, green: 0.42, blue: 0.40)]) {
-                        SongsListView(title: "Descargadas", filter: { $0.isDownloaded })
+                        SongsListView(title: "Descargadas", initialFilter: .downloaded)
                     }
                     CategoryTile(title: "Artistas", icon: "music.mic", colors: [Color(red: 0.62, green: 0.40, blue: 0.98), Color(red: 0.32, green: 0.14, blue: 0.66)]) {
                         ArtistsView()
@@ -48,7 +54,7 @@ struct SearchView: View {
                         SongsListView(title: "Más escuchadas", filter: { $0.playCount > 0 }, defaultSort: .mostPlayed)
                     }
                     CategoryTile(title: "Nunca escuchadas", icon: "sparkles", colors: [Color(red: 0.25, green: 0.78, blue: 0.90), Color(red: 0.08, green: 0.40, blue: 0.62)]) {
-                        SongsListView(title: "Nunca escuchadas", filter: { $0.playCount == 0 })
+                        SongsListView(title: "Nunca escuchadas", initialFilter: .unplayed)
                     }
                     CategoryTile(title: "Chats de Telegram", icon: "paperplane.fill", colors: [Color(red: 0.35, green: 0.62, blue: 0.95), Color(red: 0.16, green: 0.36, blue: 0.75)]) {
                         SourcesView()
@@ -62,7 +68,7 @@ struct SearchView: View {
 
     private var results: some View {
         let q = query.trimmed
-        let songs = SongSort.title.sort(store.songs.filter { $0.matches(q) })
+        let songs = SongSort.title.sort(store.library.filter { $0.matches(q) })
         let artists = store.artists.filter { $0.name.localizedStandardContains(q) }
         let playlists = store.playlists.filter { $0.name.localizedStandardContains(q) }
         return List {
@@ -74,7 +80,7 @@ struct SearchView: View {
                 Section("Artistas") {
                     ForEach(artists.prefix(8)) { artist in
                         NavigationLink {
-                            SongsListView(title: artist.name, filter: { $0.artist == artist.name }, defaultSort: .title)
+                            SongsListView(title: artist.name, filter: { $0.artist == artist.name }, defaultSort: .title, showsFilters: false)
                         } label: {
                             HStack(spacing: 12) {
                                 ArtworkView(song: artist.songs.first, size: 46, cornerRadius: 23)

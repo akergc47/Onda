@@ -63,6 +63,15 @@ enum Paths {
 
     static var libraryFile: URL { support.appendingPathComponent("library.json") }
 
+    static let lyricsDir: URL = {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return Paths.ensure(base.appendingPathComponent("Lyrics", isDirectory: true))
+    }()
+
+    static var profileTelegramFile: URL { support.appendingPathComponent("profile-telegram.jpg") }
+    static var profileCustomFile: URL { support.appendingPathComponent("profile-custom.jpg") }
+    static var youtubeCacheFile: URL { caches.appendingPathComponent("youtube-recommendations.json") }
+
     static var tdlibDatabase: URL { ensure(support.appendingPathComponent("tdlib-db", isDirectory: true)) }
 
     static var tdlibFiles: URL { ensure(caches.appendingPathComponent("tdlib-files", isDirectory: true)) }
@@ -193,5 +202,115 @@ extension Dictionary where Key == String, Value == Any {
     func bool(_ key: String) -> Bool {
         if let b = self[key] as? Bool { return b }
         return (self[key] as? NSNumber)?.boolValue ?? false
+    }
+}
+
+// MARK: - Preferencias guardadas
+
+enum Pref {
+    static let autoSync = "settings.autoSync"
+    static let saveOnPlay = "settings.saveOnPlay"
+    static let hideDuplicates = "library.hideDuplicates"
+    static let showLyrics = "lyrics.show"
+    static let lyricsWithDownloads = "lyrics.withDownloads"
+    static let favoritesAutoDownload = "favorites.autoDownload"
+    static let compact = "ui.compact"
+    static let textSize = "ui.textSize"
+    static let theme = "ui.theme"
+    static let recentColumns = "ui.recentColumns"
+    static let ytLayout = "yt.layout"
+    static let ytApiKey = "yt.apiKey"
+    static let ytRegion = "yt.region"
+    static let profileUseCustom = "profile.useCustom"
+    static let profileTelegramUnique = "profile.telegramUnique"
+    static let songsSort = "songs.sort"
+
+    static func registerDefaults() {
+        UserDefaults.standard.register(defaults: [
+            autoSync: true,
+            saveOnPlay: false,
+            hideDuplicates: true,
+            showLyrics: true,
+            lyricsWithDownloads: true,
+            favoritesAutoDownload: true,
+            compact: false,
+            textSize: 3,
+            theme: 0,
+            recentColumns: 2,
+            ytLayout: "grid",
+            ytRegion: "MX",
+        ])
+    }
+}
+
+/// Tamaños de letra disponibles en Configuración.
+enum TextSizeOption {
+    static let labels = ["Muy pequeña", "Pequeña", "Mediana", "Normal", "Grande"]
+
+    static func dynamicType(_ value: Int) -> DynamicTypeSize {
+        switch value {
+        case 0: return .xSmall
+        case 1: return .small
+        case 2: return .medium
+        case 4: return .xLarge
+        default: return .large
+        }
+    }
+}
+
+// MARK: - Modo compacto
+
+private struct CompactUIKey: EnvironmentKey {
+    static let defaultValue: Bool = false
+}
+
+extension EnvironmentValues {
+    var compactUI: Bool {
+        get { self[CompactUIKey.self] }
+        set { self[CompactUIKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Agrega el toque solo cuando está activo (en modo selección se desactiva).
+    @ViewBuilder
+    func onTapIf(_ enabled: Bool, perform action: @escaping () -> Void) -> some View {
+        if enabled {
+            self.onTapGesture(perform: action)
+        } else {
+            self
+        }
+    }
+}
+
+// MARK: - Imágenes
+
+extension UIImage {
+    /// Reduce la imagen para que no pese mucho en la app.
+    func resized(maxSide: CGFloat) -> UIImage {
+        let longest = max(size.width, size.height)
+        guard longest > maxSide, longest > 0 else { return self }
+        let scale = maxSide / longest
+        let newSize = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: newSize, format: format).image { _ in
+            self.draw(in: CGRect(origin: .zero, size: newSize))
+        }
+    }
+
+    /// JPEG ligero listo para guardar.
+    func compactJPEG(maxSide: CGFloat = 1000, quality: CGFloat = 0.85) -> Data? {
+        resized(maxSide: maxSide).jpegData(compressionQuality: quality)
+    }
+}
+
+extension String {
+    /// Quita entidades HTML comunes (títulos de YouTube).
+    var htmlDecoded: String {
+        var text = self
+        let map = ["&amp;": "&", "&quot;": "\"", "&#39;": "'", "&#039;": "'", "&lt;": "<", "&gt;": ">", "&apos;": "'"]
+        for (entity, value) in map { text = text.replacingOccurrences(of: entity, with: value) }
+        return text
     }
 }
