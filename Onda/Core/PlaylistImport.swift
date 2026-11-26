@@ -31,18 +31,18 @@ struct PlaylistImportError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-private struct DZPlaylist: Decodable {
+private struct DZPlaylistInfo: Decodable {
     let id: Int
     let title: String?
     let picture_medium: String?
     let picture_big: String?
     let nb_tracks: Int?
     let link: String?
-    let user: DZUser?
-    let creator: DZUser?
+    let user: DZOwner?
+    let creator: DZOwner?
 }
 
-private struct DZUser: Decodable {
+private struct DZOwner: Decodable {
     let name: String?
 }
 
@@ -61,12 +61,15 @@ enum PlaylistImport {
         var youtube: [ImportedPlaylist] = []
         var firstError: Error?
         do {
-            let list: [DZPlaylist] = try await DiscoverService.deezerList(path: "/search/playlist", items: [URLQueryItem(name: "q", value: q), URLQueryItem(name: "limit", value: "20")])
-            deezer = list.map { p in
-                ImportedPlaylist(
-                    id: String(p.id), source: .deezer, title: p.title ?? "Playlist", owner: p.user?.name ?? "",
-                    artwork: p.picture_medium ?? p.picture_big, url: p.link ?? "https://www.deezer.com/playlist/\(p.id)", count: p.nb_tracks ?? 0
-                )
+            let list: [DZPlaylistInfo] = try await DiscoverService.deezerList(path: "/search/playlist", items: [URLQueryItem(name: "q", value: q), URLQueryItem(name: "limit", value: "20")])
+            deezer = list.map { (p: DZPlaylistInfo) -> ImportedPlaylist in
+                let id: String = String(p.id)
+                let title: String = p.title ?? "Playlist"
+                let owner: String = p.user?.name ?? ""
+                let artwork: String? = p.picture_medium ?? p.picture_big
+                let link: String = p.link ?? ("https://www.deezer.com/playlist/" + id)
+                let count: Int = p.nb_tracks ?? 0
+                return ImportedPlaylist(id: id, source: .deezer, title: title, owner: owner, artwork: artwork, url: link, count: count)
             }
         } catch {
             firstError = error
@@ -139,7 +142,7 @@ enum PlaylistImport {
         var info = playlist
         if let url = URL(string: "https://api.deezer.com/playlist/\(playlist.id)"),
            let result = try? await URLSession.shared.data(from: url),
-           let json = try? JSONDecoder().decode(DZPlaylist.self, from: result.0) {
+           let json = try? JSONDecoder().decode(DZPlaylistInfo.self, from: result.0) {
             info.title = json.title ?? info.title
             info.owner = json.creator?.name ?? info.owner
             info.artwork = json.picture_big ?? json.picture_medium ?? info.artwork
