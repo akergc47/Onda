@@ -24,8 +24,8 @@ targets:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: Onda
-        CFBundleShortVersionString: "1.2"
-        CFBundleVersion: "4"
+        CFBundleShortVersionString: "1.3"
+        CFBundleVersion: "6"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UIBackgroundModes:
@@ -37,12 +37,16 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
         UIApplicationSupportsIndirectInputEvents: true
+        NSCameraUsageDescription: "Onda usa la cámara para leer el código QR y vincular tu computadora o tu Android con tu cuenta."
+        NSLocalNetworkUsageDescription: "Onda se conecta a tu computadora en tu misma red Wi-Fi para vincularla con tu cuenta de Telegram."
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.onda.musica
         PRODUCT_NAME: Onda
-        MARKETING_VERSION: "1.2"
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: "1.3"
+        CURRENT_PROJECT_VERSION: "6"
         SWIFT_VERSION: "5.0"
         SWIFT_STRICT_CONCURRENCY: minimal
         TARGETED_DEVICE_FAMILY: "1"

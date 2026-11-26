@@ -297,15 +297,7 @@ struct VideoCard: View {
         Color(.secondarySystemFill)
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
-                AsyncImage(url: video.thumbnailURL) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        Image(systemName: "play.rectangle")
-                            .font(.title2)
-                            .foregroundStyle(Color.secondary)
-                    }
-                }
+                RemoteArtwork(url: video.thumbnailURL, cornerRadius: 0, seed: video.channel, icon: "play.rectangle")
             }
             .clipShape(RoundedRectangle(cornerRadius: style == .list ? 8 : 12, style: .continuous))
             .overlay(alignment: .bottomTrailing) {
@@ -328,8 +320,7 @@ struct YouTubePlayerSheet: View {
     @ObservedObject private var youtube = YouTubeService.shared
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
-    @State private var showChatPicker = false
-    @State private var sending = false
+    @State private var askChat = false
 
     private var matches: [Song] {
         let key = Song.normalizeTitle(video.title)
@@ -353,10 +344,9 @@ struct YouTubePlayerSheet: View {
                     }
 
                     VStack(spacing: 10) {
-                        actionButton("Enviar enlace a mi chat de Telegram", icon: "paperplane.fill") {
-                            sendToTelegram()
+                        actionButton("Agregar a biblioteca", icon: "text.badge.plus") {
+                            addToLibrary()
                         }
-                        .disabled(!telegram.isReady || store.sources.isEmpty || sending)
                         actionButton(youtube.isSaved(video) ? "Quitar de «Guardados»" : "Guardar para después", icon: youtube.isSaved(video) ? "bookmark.slash" : "bookmark") {
                             youtube.toggleSaved(video)
                         }
@@ -387,7 +377,7 @@ struct YouTubePlayerSheet: View {
                         }
                     }
 
-                    Text("Los videos de YouTube se reproducen con el reproductor oficial y necesitan internet. Para tenerla sin conexión, guarda la canción en tu chat de Telegram y sincroniza.")
+                    Text("Los videos de YouTube se reproducen con el reproductor oficial y necesitan internet. «Agregar a biblioteca» manda el enlace a tu chat de música; cuando el audio llegue ahí, aparece en Onda para escucharlo sin conexión.")
                         .font(.footnote)
                         .foregroundStyle(Color.secondary)
                 }
@@ -401,10 +391,8 @@ struct YouTubePlayerSheet: View {
                 }
             }
             .onAppear { player.pause() }
-            .confirmationDialog("¿A qué chat lo envío?", isPresented: $showChatPicker, titleVisibility: .visible) {
-                ForEach(store.sources) { source in
-                    Button(source.title) { send(to: source.id, title: source.title) }
-                }
+            .defaultChatDialog(isPresented: $askChat) { chat in
+                LibraryAdder.shared.addTrack(PlaylistImport.trackFromVideo(video), to: chat)
             }
         }
     }
@@ -420,24 +408,11 @@ struct YouTubePlayerSheet: View {
         .foregroundStyle(Theme.accent)
     }
 
-    private func sendToTelegram() {
-        if store.sources.count == 1, let only = store.sources.first {
-            send(to: only.id, title: only.title)
-        } else {
-            showChatPicker = true
-        }
-    }
-
-    private func send(to chatId: Int64, title: String) {
-        sending = true
-        Task {
-            do {
-                try await telegram.sendText("🎵 \(video.title)\n\(video.shortURL)", to: chatId)
-                AppState.shared.showToast("Enlace enviado a «\(title)»")
-            } catch {
-                AppState.shared.showToast("No se pudo enviar: \(error.localizedDescription)", isError: true)
-            }
-            sending = false
+    private func addToLibrary() {
+        switch LibraryAdder.shared.resolveChat() {
+        case .ready(let chat): LibraryAdder.shared.addTrack(PlaylistImport.trackFromVideo(video), to: chat)
+        case .needsChoice: askChat = true
+        case .unavailable: break
         }
     }
 }

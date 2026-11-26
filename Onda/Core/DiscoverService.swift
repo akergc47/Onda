@@ -4,7 +4,7 @@ import Foundation
 
 /// Una canción encontrada en internet (Deezer o Apple Music).
 struct DiscoverTrack: Identifiable, Codable, Hashable {
-    enum Source: String, Codable { case deezer, apple }
+    enum Source: String, Codable { case deezer, apple, spotify, youtube }
 
     let id: String
     let source: Source
@@ -24,11 +24,12 @@ struct DiscoverTrack: Identifiable, Codable, Hashable {
     /// Imagen más grande (para el carrusel y la ficha).
     var largeArtworkURL: URL? {
         guard let artwork else { return nil }
+        // Grande pero ligera: 640 px con la compresión del propio servidor.
         let big = artwork
-            .replacingOccurrences(of: "/250x250-", with: "/1000x1000-")
-            .replacingOccurrences(of: "/500x500-", with: "/1000x1000-")
-            .replacingOccurrences(of: "100x100bb", with: "600x600bb")
-            .replacingOccurrences(of: "300x300bb", with: "600x600bb")
+            .replacingOccurrences(of: #"/\d+x\d+-000000-\d+-0-0\.jpg"#, with: "/640x640-000000-75-0-0.jpg", options: .regularExpression)
+            .replacingOccurrences(of: "100x100bb", with: "640x640bb")
+            .replacingOccurrences(of: "300x300bb", with: "640x640bb")
+            .replacingOccurrences(of: "600x600bb", with: "640x640bb")
         return URL(string: big)
     }
 }
@@ -301,8 +302,14 @@ final class DiscoverService: ObservableObject {
     }
 
     /// Las canciones de Apple Music no traen adelanto: se busca en iTunes cuando lo pides.
-    func previewURL(for track: DiscoverTrack) async -> URL? {
-        if let url = track.previewURL { return url }
+    func previewURL(for track: DiscoverTrack, forceFresh: Bool = false) async -> URL? {
+        if track.source == .deezer, let url = track.previewURL {
+            // Los adelantos de Deezer caducan: si el enlace guardado ya venció, se pide uno nuevo.
+            if !forceFresh && !Self.isExpired(url) { return url }
+            if let fresh = await Self.freshDeezerPreview(track.id) { return fresh }
+        } else if let url = track.previewURL {
+            return url
+        }
         if track.source == .apple, let id = track.id.split(separator: "-").last {
             let region = (UserDefaults.standard.string(forKey: Pref.ytRegion) ?? "MX").lowercased()
             if let url = URL(string: "https://itunes.apple.com/lookup?id=\(id)&country=\(region)") {
@@ -360,6 +367,10 @@ final class DiscoverService: ObservableObject {
         let region = (UserDefaults.standard.string(forKey: Pref.ytRegion) ?? "MX").lowercased()
         switch kind {
         case .youtube, .youtubeMusic:
+            if track.source == .youtube, let own = track.link {
+                let value = kind == .youtube ? own : own.replacingOccurrences(of: "https://youtu.be/", with: "https://music.youtube.com/watch?v=")
+                if let url = URL(string: value) { return url }
+            }
             if let video = await YouTubeService.shared.firstVideo(for: text) {
                 return kind == .youtube ? (URL(string: video.shortURL) ?? video.watchURL) : video.musicURL
             }
@@ -370,6 +381,7 @@ final class DiscoverService: ObservableObject {
             if track.source == .deezer, let link = track.link, let url = URL(string: link) { return url }
             return URL(string: "https://www.deezer.com/search/\(encoded)")!
         case .spotify:
+            if track.source == .spotify, let link = track.link, let url = URL(string: link) { return url }
             return URL(string: "https://open.spotify.com/search/\(encoded)")!
         case .appleMusic:
             if track.source == .apple, let link = track.link, let url = URL(string: link) { return url }
@@ -567,6 +579,27 @@ final class DiscoverService: ObservableObject {
 
     // MARK: Red
 
+    /// Los enlaces de adelanto de Deezer traen "exp=<fecha>" y dejan de funcionar después.
+    nonisolated static func isExpired(_ url: URL) -> Bool {
+        let text = url.absoluteString
+        guard let range = text.range(of: "exp=") else { return false }
+        let digits = text[range.upperBound...].prefix(while: { $0.isNumber })
+        guard let expires = TimeInterval(String(digits)) else { return false }
+        return Date().timeIntervalSince1970 > expires - 120
+    }
+
+    private nonisolated static func freshDeezerPreview(_ trackId: String) async -> URL? {
+        guard let id = trackId.split(separator: "-").last, let url = URL(string: "https://api.deezer.com/track/\(id)") else { return nil }
+        do {
+            let (data, _) = try await fetch(url)
+            let track = try JSONDecoder().decode(DZTrack.self, from: data)
+            guard let preview = track.preview, !preview.isEmpty else { return nil }
+            return URL(string: preview)
+        } catch {
+            return nil
+        }
+    }
+
     private nonisolated static func fetch(_ url: URL) async throws -> (Data, URLResponse) {
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
@@ -577,7 +610,7 @@ final class DiscoverService: ObservableObject {
         }
     }
 
-    private nonisolated static func deezerList<T: Decodable>(path: String, items: [URLQueryItem]) async throws -> [T] {
+    nonisolated static func deezerList<T: Decodable>(path: String, items: [URLQueryItem]) async throws -> [T] {
         var components = URLComponents(string: "https://api.deezer.com")
         components?.path = path
         components?.queryItems = items
@@ -593,7 +626,7 @@ final class DiscoverService: ObservableObject {
         return decoded.data ?? []
     }
 
-    private nonisolated static func makeTrack(_ t: DZTrack) -> DiscoverTrack {
+    nonisolated static func makeTrack(_ t: DZTrack) -> DiscoverTrack {
         DiscoverTrack(
             id: "dz-\(t.id)",
             source: .deezer,

@@ -77,6 +77,13 @@ struct ArtworkView: View {
                 isMini = false
             }
         }
+        // Si la portada falta o es muy chica, se busca una buena (640 px, ligera) y se cambia sola.
+        if let better = await CoverService.shared.improve(song), loadedId == song.id {
+            withAnimation(.easeOut(duration: 0.25)) {
+                image = better
+                isMini = false
+            }
+        }
     }
 }
 

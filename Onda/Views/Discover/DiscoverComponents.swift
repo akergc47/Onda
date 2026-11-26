@@ -7,24 +7,48 @@ struct RemoteArtwork: View {
     let url: URL?
     var cornerRadius: CGFloat = 10
     var seed: String = ""
+    var icon: String = "music.note"
+
+    @State private var image: UIImage?
+
+    init(url: URL?, cornerRadius: CGFloat = 10, seed: String = "", icon: String = "music.note") {
+        self.url = url
+        self.cornerRadius = cornerRadius
+        self.seed = seed
+        self.icon = icon
+    }
 
     var body: some View {
         Color(.secondarySystemFill)
             .overlay {
-                AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        LinearGradient(colors: Self.palette(seed), startPoint: .topLeading, endPoint: .bottomTrailing)
-                            .overlay {
-                                Image(systemName: "music.note")
-                                    .font(.title2.weight(.semibold))
-                                    .foregroundStyle(Color.white.opacity(0.85))
-                            }
-                    }
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill().transition(.opacity)
+                } else {
+                    LinearGradient(colors: Self.palette(seed), startPoint: .topLeading, endPoint: .bottomTrailing)
+                        .overlay {
+                            Image(systemName: icon)
+                                .font(.title2.weight(.semibold))
+                                .foregroundStyle(Color.white.opacity(0.85))
+                        }
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            // Se guarda en el iPhone: la siguiente vez aparece al instante y sin gastar datos.
+            .task(id: url) {
+                guard let url else {
+                    image = nil
+                    return
+                }
+                if let hit = RemoteImageCache.shared.cached(url) {
+                    image = hit
+                    return
+                }
+                image = nil
+                let loaded = await RemoteImageCache.shared.image(for: url)
+                if !Task.isCancelled {
+                    withAnimation(.easeOut(duration: 0.25)) { image = loaded }
+                }
+            }
     }
 
     static func palette(_ seed: String) -> [Color] {
@@ -175,9 +199,18 @@ struct DiscoverQuickActions: View {
 
     var body: some View {
         Button {
+            switch LibraryAdder.shared.resolveChat() {
+            case .ready(let chat): LibraryAdder.shared.addTrack(track, to: chat)
+            case .needsChoice: onOpen(track) // en la ficha se elige el chat predeterminado
+            case .unavailable: break
+            }
+        } label: {
+            Label("Agregar a biblioteca", systemImage: "text.badge.plus")
+        }
+        Button {
             onOpen(track)
         } label: {
-            Label("Ver y enviar a Telegram", systemImage: "paperplane")
+            Label("Ver detalles", systemImage: "info.circle")
         }
         Button {
             PreviewPlayer.shared.toggle(track)
@@ -338,7 +371,7 @@ struct DiscoverTrackSheet: View {
     @EnvironmentObject private var telegram: TelegramService
     @ObservedObject private var preview = PreviewPlayer.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var showSend = false
+    @State private var askChat = false
     @State private var opening = false
 
     private var librarySong: Song? {
@@ -407,14 +440,27 @@ struct DiscoverTrackSheet: View {
                         .padding(.horizontal, 20)
                     }
 
-                    VStack(spacing: 10) {
-                        actionButton("Enviar enlace a un chat de Telegram", icon: "paperplane.fill", tint: Color(red: 0.16, green: 0.67, blue: 0.93)) {
-                            if telegram.isReady {
-                                showSend = true
-                            } else {
-                                AppState.shared.showToast("Conecta Telegram en Configuración para enviar enlaces", isError: true)
+                    if librarySong == nil {
+                        Button {
+                            addToLibrary()
+                        } label: {
+                            VStack(spacing: 2) {
+                                Label("Agregar a biblioteca", systemImage: "text.badge.plus")
+                                    .font(.headline)
+                                Text(LibraryAdder.destinationText)
+                                    .font(.caption)
+                                    .lineLimit(1)
                             }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(Theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Theme.accent)
+                        .padding(.horizontal, 20)
+                    }
+
+                    VStack(spacing: 10) {
                         actionButton("Abrir en YouTube", icon: "play.rectangle.fill", tint: .red) { open(.youtube) }
                         actionButton("Abrir en YouTube Music", icon: "music.note", tint: Theme.accent) { open(.youtubeMusic) }
                         actionButton(track.source == .apple ? "Abrir en Apple Music" : "Abrir en Deezer", icon: track.source == .apple ? "applelogo" : "waveform", tint: .purple) {
@@ -440,7 +486,7 @@ struct DiscoverTrackSheet: View {
                         .padding(.horizontal, 20)
                     }
 
-                    Text("El adelanto dura 30 segundos y necesita internet. Para tenerla completa y sin conexión, guárdala en tu chat de Telegram y sincroniza.")
+                    Text("El adelanto dura 30 segundos y necesita internet. «Agregar a biblioteca» manda el enlace a tu chat de música; cuando el audio llegue a ese chat, aparece en Onda completo y para escuchar sin conexión.")
                         .font(.footnote)
                         .foregroundStyle(Color.secondary)
                         .multilineTextAlignment(.center)
@@ -458,9 +504,22 @@ struct DiscoverTrackSheet: View {
                     Button("OK") { dismiss() }.fontWeight(.semibold)
                 }
             }
-            .sheet(isPresented: $showSend) {
-                SendLinkSheet(track: track).withAppEnvironment()
+            .defaultChatDialog(isPresented: $askChat) { chat in
+                LibraryAdder.shared.addTrack(track, to: chat)
+                dismiss()
             }
+        }
+    }
+
+    private func addToLibrary() {
+        switch LibraryAdder.shared.resolveChat() {
+        case .ready(let chat):
+            LibraryAdder.shared.addTrack(track, to: chat)
+            dismiss()
+        case .needsChoice:
+            askChat = true
+        case .unavailable:
+            break
         }
     }
 
@@ -490,120 +549,5 @@ struct DiscoverTrackSheet: View {
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
-    }
-}
-
-// MARK: - Enviar a Telegram
-
-struct SendLinkSheet: View {
-    let track: DiscoverTrack
-
-    @EnvironmentObject private var store: LibraryStore
-    @EnvironmentObject private var telegram: TelegramService
-    @Environment(\.dismiss) private var dismiss
-    @AppStorage(DiscoverService.linkPref) private var linkRaw = DiscoverService.LinkKind.youtube.rawValue
-    @State private var filter = ""
-    @State private var sendingTo: Int64?
-
-    private var kind: DiscoverService.LinkKind { DiscoverService.LinkKind(rawValue: linkRaw) ?? .youtube }
-
-    private var otherChats: [TGChat] {
-        let sourceIds = Set(store.sources.map(\.id))
-        let list = telegram.chats.filter { !sourceIds.contains($0.id) }
-        let q = filter.trimmed
-        guard !q.isEmpty else { return list }
-        return list.filter { $0.title.localizedCaseInsensitiveContains(q) }
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    HStack(spacing: 12) {
-                        RemoteArtwork(url: track.artworkURL, cornerRadius: 8, seed: track.artist)
-                            .frame(width: 48, height: 48)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(track.title).font(.headline).lineLimit(1)
-                            Text(track.artist).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
-                        }
-                    }
-                    Picker("Enlace de", selection: $linkRaw) {
-                        ForEach(DiscoverService.LinkKind.allCases) { option in
-                            Label(option.label, systemImage: option.icon).tag(option.rawValue)
-                        }
-                    }
-                } footer: {
-                    Text(kind == .youtube || kind == .youtubeMusic
-                        ? (YouTubeService.shared.hasKey ? "Se envía el enlace del video exacto." : "Se envía un enlace de búsqueda. Con tu clave de YouTube se envía el video exacto.")
-                        : "Se envía el título, el artista y el enlace.")
-                }
-
-                if !store.sources.isEmpty {
-                    Section("Tus chats de música") {
-                        ForEach(store.sources) { source in
-                            chatRow(id: source.id, title: source.title, subtitle: source.kind, photoFileId: source.photoFileId, saved: source.isSavedMessages ?? false)
-                        }
-                    }
-                }
-
-                Section {
-                    if telegram.isLoadingChats && telegram.chats.isEmpty {
-                        HStack { ProgressView(); Text("Cargando chats…").foregroundStyle(Color.secondary) }
-                    }
-                    ForEach(otherChats) { chat in
-                        chatRow(id: chat.id, title: chat.title, subtitle: chat.kind, photoFileId: chat.photoFileId, mini: chat.miniThumb, saved: chat.isSavedMessages)
-                    }
-                } header: {
-                    Text("Otros chats")
-                }
-            }
-            .searchable(text: $filter, prompt: "Buscar chat")
-            .navigationTitle("Enviar a Telegram")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancelar") { dismiss() }
-                }
-            }
-            .task {
-                if telegram.chats.isEmpty { await telegram.loadChats() }
-            }
-        }
-    }
-
-    private func chatRow(id: Int64, title: String, subtitle: String, photoFileId: Int?, mini: String? = nil, saved: Bool) -> some View {
-        Button {
-            send(to: id, title: title)
-        } label: {
-            HStack(spacing: 12) {
-                ChatAvatar(chatId: id, title: title, photoFileId: photoFileId, miniThumb: mini, isSavedMessages: saved, size: 40)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).foregroundStyle(Color.primary).lineLimit(1)
-                    Text(subtitle).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
-                }
-                Spacer()
-                if sendingTo == id {
-                    ProgressView()
-                } else {
-                    Image(systemName: "paperplane").foregroundStyle(Theme.accent)
-                }
-            }
-        }
-        .disabled(sendingTo != nil)
-    }
-
-    private func send(to chatId: Int64, title: String) {
-        sendingTo = chatId
-        Task {
-            let url = await DiscoverService.shared.link(for: track, kind: kind)
-            do {
-                try await telegram.sendText("🎵 \(track.title) — \(track.artist)\n\(url.absoluteString)", to: chatId)
-                AppState.shared.showToast("Enlace enviado a «\(title)»")
-                dismiss()
-            } catch {
-                AppState.shared.showToast("No se pudo enviar: \(error.localizedDescription)", isError: true)
-            }
-            sendingTo = nil
-        }
     }
 }

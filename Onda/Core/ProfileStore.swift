@@ -57,6 +57,16 @@ final class ProfileStore: ObservableObject {
         refresh()
     }
 
+    /// Foto que llega de tus otros dispositivos: se guarda tal cual para que sea la misma en todos.
+    func setCustomPhotoData(_ data: Data) {
+        guard let picture = UIImage(data: data) else { return }
+        try? data.write(to: Paths.profileCustomFile, options: .atomic)
+        customImage = picture
+        usesCustom = true
+        UserDefaults.standard.set(true, forKey: Pref.profileUseCustom)
+        refresh()
+    }
+
     func useTelegramPhoto() {
         usesCustom = false
         UserDefaults.standard.set(false, forKey: Pref.profileUseCustom)

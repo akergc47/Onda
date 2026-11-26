@@ -224,6 +224,9 @@ enum Pref {
     static let profileUseCustom = "profile.useCustom"
     static let profileTelegramUnique = "profile.telegramUnique"
     static let songsSort = "songs.sort"
+    static let defaultChat = "library.defaultChat"
+    static let coversAuto = "covers.auto"
+    static let syncEnabled = "sync.enabled"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -239,6 +242,8 @@ enum Pref {
             recentColumns: 2,
             ytLayout: "grid",
             ytRegion: "MX",
+            coversAuto: true,
+            syncEnabled: true,
         ])
     }
 }
@@ -314,3 +319,32 @@ extension String {
         return text
     }
 }
+
+// MARK: - Huella de contenido (igual en iPhone y Windows/Android)
+
+/// Identificador corto de unos bytes: tamaño + dos FNV-1a de 32 bits. Sirve para saber si una imagen cambió.
+func ondaHash(_ data: Data) -> String {
+    var h1: UInt32 = 0x811c9dc5
+    var h2: UInt32 = 0x050c5d1f
+    data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+        for byte in raw {
+            h1 = (h1 ^ UInt32(byte)) &* 0x01000193
+            h2 = (h2 ^ UInt32(byte)) &* 0x01000193
+        }
+    }
+    return "\(data.count)-" + String(format: "%08x%08x", h1, h2)
+}
+
+/// Normaliza títulos para comparar canciones de distintas fuentes ("(Official Video)", "feat.", acentos…).
+func matchKey(_ text: String) -> String {
+    var t = text.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: Locale(identifier: "es_MX")).lowercased()
+    t = t.replacingOccurrences(of: #"\(.*?\)|\[.*?\]"#, with: " ", options: .regularExpression)
+    t = t.replacingOccurrences(of: #"\b(feat|ft|featuring)\b.*$"#, with: " ", options: .regularExpression)
+    for word in ["official music video", "official video", "official audio", "video oficial", "audio oficial", "lyric video", "video lyric", "lyrics", "letra", "visualizer", "remastered", "remaster"] {
+        t = t.replacingOccurrences(of: word, with: " ")
+    }
+    t = t.replacingOccurrences(of: "[^a-z0-9 ]", with: " ", options: .regularExpression)
+    t = t.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+    return t.trimmed
+}
+

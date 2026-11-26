@@ -22,6 +22,8 @@ struct TelegramConnectionView: View {
                 EmailForm()
             case .waitEmailCode(let pattern):
                 EmailCodeForm(pattern: pattern)
+            case .waitQr(let link):
+                QrLoginForm(link: link)
             case .ready:
                 TelegramAccountView()
             case .loggingOut:
@@ -174,8 +176,26 @@ struct CredentialsForm: View {
 
                 InputField(placeholder: "api_id (solo números)", text: $apiId, keyboard: .numberPad)
                 InputField(placeholder: "api_hash", text: $apiHash, keyboard: .asciiCapable)
+                Button {
+                    pasteKey()
+                } label: {
+                    Label("Pegar mi clave de Onda (de otro dispositivo)", systemImage: "doc.on.clipboard")
+                        .font(.subheadline.weight(.semibold))
+                }
             }
         )
+    }
+
+    /// La «clave de Onda» trae el api_id y el api_hash juntos.
+    private func pasteKey() {
+        let text = UIPasteboard.general.string ?? ""
+        guard let regex = try? NSRegularExpression(pattern: "(\\d{4,12})\\D+([a-fA-F0-9]{32})"),
+              let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) else {
+            AppState.shared.showToast("No hay una clave de Onda copiada. En tu otro iPhone: Configuración › Sincronización › Copiar mi clave.", isError: true)
+            return
+        }
+        apiId = (text as NSString).substring(with: match.range(at: 1))
+        apiHash = (text as NSString).substring(with: match.range(at: 2))
     }
 
     private func instruction(_ n: Int, _ text: String) -> some View {
@@ -208,11 +228,59 @@ struct PhoneForm: View {
                 InputField(placeholder: "+52 844 123 4567", text: $phone, keyboard: .phonePad, contentType: .telephoneNumber)
             },
             footer: AnyView(
-                Button("Cambiar api_id / api_hash") { telegram.resetCredentials() }
-                    .font(.footnote)
-                    .foregroundStyle(Color.secondary)
+                VStack(spacing: 12) {
+                    Button {
+                        telegram.requestQrLogin()
+                    } label: {
+                        Label("Mejor entrar con código QR", systemImage: "qrcode")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .disabled(telegram.isBusy)
+                    Button("Cambiar api_id / api_hash") { telegram.resetCredentials() }
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)
+                }
             )
         )
+    }
+}
+
+// MARK: - Entrar con código QR
+
+struct QrLoginForm: View {
+    let link: String
+    @EnvironmentObject private var telegram: TelegramService
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                Text("Escanea para entrar").font(.title2.bold())
+                Text("Sin código por SMS: apruebas la entrada desde otro teléfono donde ya tienes tu cuenta.")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.secondary)
+                    .multilineTextAlignment(.center)
+                Group {
+                    if link.isEmpty {
+                        ProgressView()
+                    } else {
+                        QRCodeImage(text: link)
+                    }
+                }
+                .frame(width: 230, height: 230)
+                .padding(14)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                Text("En la app de Telegram de tu otro teléfono: Ajustes › Dispositivos › Vincular dispositivo de escritorio, y apunta la cámara a este código. El código se renueva solo.")
+                    .font(.footnote)
+                    .foregroundStyle(Color.secondary)
+                    .multilineTextAlignment(.center)
+                if let error = telegram.errorMessage {
+                    Text(error).font(.footnote).foregroundStyle(Color.red).multilineTextAlignment(.center)
+                }
+                Button("Mejor usar mi número de teléfono") { telegram.restartLogin() }
+                    .font(.subheadline.weight(.semibold))
+            }
+            .padding(24)
+        }
     }
 }
 
@@ -363,7 +431,7 @@ struct TelegramAccountView: View {
                                 Text(source.title)
                                     .foregroundStyle(Color.primary)
                                     .lineLimit(1)
-                                Text("\(source.kind) · \(songCountText(counts[source.id] ?? 0))")
+                                Text("\(source.kind) · \(songCountText(counts[source.id] ?? 0))\(store.sources.count > 1 && store.defaultChat?.id == source.id ? " · Predeterminado" : "")")
                                     .font(.footnote)
                                     .foregroundStyle(Color.secondary)
                                     .lineLimit(1)
@@ -382,6 +450,14 @@ struct TelegramAccountView: View {
                             open(source)
                         } label: {
                             Label("Abrir en Telegram", systemImage: "paperplane")
+                        }
+                        if store.sources.count > 1 && store.defaultChat?.id != source.id {
+                            Button {
+                                store.setDefaultChat(source.id)
+                                AppState.shared.showToast("«\(source.title)» es ahora tu chat predeterminado")
+                            } label: {
+                                Label("Usar como chat predeterminado", systemImage: "star")
+                            }
                         }
                         Button(role: .destructive) {
                             sourceToRemove = source
@@ -403,10 +479,21 @@ struct TelegramAccountView: View {
                     Label(store.sources.isEmpty ? "Elegir chat de música" : "Agregar otro chat", systemImage: "plus.circle.fill")
                         .foregroundStyle(Theme.accent)
                 }
+                if store.sources.count > 1 {
+                    Picker(selection: Binding(
+                        get: { store.defaultChat?.id ?? 0 },
+                        set: { if $0 != 0 { store.setDefaultChat($0) } }
+                    )) {
+                        if store.defaultChat == nil { Text("Elegir…").tag(Int64(0)) }
+                        ForEach(store.sources) { source in Text(source.title).tag(source.id) }
+                    } label: {
+                        Label("Chat predeterminado", systemImage: "star")
+                    }
+                }
             } header: {
                 Text("Chats con tu música")
             } footer: {
-                Text("Toca un chat para abrirlo en Telegram. Se leen solo los audios: videos, fotos y otros archivos se ignoran.")
+                Text("Toca un chat para abrirlo en Telegram. Se leen solo los audios. «Agregar a biblioteca» manda los enlaces al chat predeterminado.")
             }
 
             Section {
@@ -512,62 +599,112 @@ struct TelegramAccountView: View {
     }
 }
 
-// MARK: - Selector de chats
+// MARK: - Agregar chat (sin mostrar toda tu lista de chats)
 
 struct ChatPickerView: View {
     @EnvironmentObject private var telegram: TelegramService
     @EnvironmentObject private var store: LibraryStore
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @State private var results: [TGChat] = []
+    @State private var searching = false
+    @State private var searched = ""
+    @State private var saved: TGChat?
     @State private var initialSources: Set<Int64> = []
+    @State private var askDefault = false
 
     var body: some View {
-        let chats = telegram.chats.filter { query.trimmed.isEmpty || $0.title.localizedStandardContains(query.trimmed) }
         NavigationStack {
-            List(chats) { chat in
-                Button {
-                    store.toggleSource(chat)
-                } label: {
-                    HStack(spacing: 12) {
-                        ChatAvatar(chatId: chat.id, title: chat.title, photoFileId: chat.photoFileId, miniThumb: chat.miniThumb, isSavedMessages: chat.isSavedMessages, size: 46)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(chat.title)
-                                .foregroundStyle(Color.primary)
-                                .lineLimit(1)
-                            Text(chat.kind)
+            List {
+                Section {
+                    Text("Por privacidad no se muestra tu lista de chats. Escribe el nombre del chat, grupo o canal donde guardas tu música, o su @usuario o enlace t.me.")
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)
+                }
+                if query.trimmed.count >= 2 {
+                    Section("Resultados") {
+                        if searching && results.isEmpty {
+                            ProgressView().frame(maxWidth: .infinity)
+                        } else if results.isEmpty && searched == query.trimmed {
+                            Text("No se encontró «\(query.trimmed)». Revisa el nombre o pega el enlace t.me del canal o grupo.")
                                 .font(.footnote)
                                 .foregroundStyle(Color.secondary)
-                                .lineLimit(1)
                         }
-                        Spacer()
-                        SelectionCircle(selected: store.isSource(chat.id))
+                        ForEach(results) { chat in row(chat) }
                     }
                 }
-            }
-            .listStyle(.plain)
-            .overlay {
-                if telegram.isLoadingChats && telegram.chats.isEmpty {
-                    ProgressView("Cargando tus chats…")
+                if !store.sources.isEmpty {
+                    Section("Ya agregados") {
+                        ForEach(store.sources) { source in
+                            row(TGChat(id: source.id, title: source.title, kind: source.kind, miniThumb: nil, isSavedMessages: source.isSavedMessages ?? false, photoFileId: source.photoFileId))
+                        }
+                    }
+                }
+                if let saved, !store.isSource(saved.id) {
+                    Section("Sugerido") { row(saved) }
                 }
             }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Buscar chat o canal")
-            .navigationTitle("Elige tus chats")
+            .listStyle(.insetGrouped)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Nombre, @usuario o t.me/…")
+            .task(id: query) {
+                let q = query.trimmed
+                guard q.count >= 2 else {
+                    results = []
+                    searched = ""
+                    searching = false
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                if Task.isCancelled { return }
+                searching = true
+                let found = await telegram.findChats(q)
+                if Task.isCancelled { return }
+                results = found
+                searched = q
+                searching = false
+            }
+            .navigationTitle("Agregar chat")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Listo") {
-                        let changed = Set(store.sources.map(\.id)) != initialSources
-                        dismiss()
-                        if changed { Task { await telegram.syncAll() } }
-                    }
-                    .fontWeight(.semibold)
+                    Button("Listo") { finish() }.fontWeight(.semibold)
                 }
             }
-            .refreshable { await telegram.loadChats() }
             .task {
                 initialSources = Set(store.sources.map(\.id))
-                if telegram.chats.isEmpty { await telegram.loadChats() }
+                saved = await telegram.savedMessagesChat()
+            }
+            .defaultChatDialog(isPresented: $askDefault) { _ in close() }
+        }
+    }
+
+    private func row(_ chat: TGChat) -> some View {
+        Button {
+            store.toggleSource(chat)
+        } label: {
+            HStack(spacing: 12) {
+                ChatAvatar(chatId: chat.id, title: chat.title, photoFileId: chat.photoFileId, miniThumb: chat.miniThumb, isSavedMessages: chat.isSavedMessages, size: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(chat.title).foregroundStyle(Color.primary).lineLimit(1)
+                    Text(chat.kind).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
+                }
+                Spacer()
+                SelectionCircle(selected: store.isSource(chat.id))
             }
         }
+    }
+
+    private func finish() {
+        if store.needsDefaultChoice {
+            askDefault = true
+        } else {
+            close()
+        }
+    }
+
+    private func close() {
+        let changed = Set(store.sources.map(\.id)) != initialSources
+        dismiss()
+        if changed { Task { await telegram.syncAll() } }
     }
 }

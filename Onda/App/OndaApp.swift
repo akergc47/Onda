@@ -30,14 +30,26 @@ struct OndaApp: App {
                         store.refreshMonthlyTopIfStale()
                     }
                 }
+                .task {
+                    // Cada 10 min trae lo que cambiaste en tus otros dispositivos.
+                    while !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 10 * 60 * 1_000_000_000)
+                        await SyncService.shared.sync(.periodic)
+                    }
+                }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { store.saveNow() }
-            if phase == .background { wasInBackground = true }
+            if phase == .background {
+                wasInBackground = true
+                // Lo que escuchaste o cambiaste se comparte con tus otros dispositivos.
+                SyncService.shared.appPaused()
+            }
             if phase == .active && wasInBackground {
                 // Volviste a abrir la app: se actualiza "Lo más escuchado del mes".
                 wasInBackground = false
                 store.refreshMonthlyTop()
+                SyncService.shared.appResumed()
             }
         }
     }

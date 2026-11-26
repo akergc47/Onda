@@ -666,6 +666,47 @@ final class AudioPlayer: ObservableObject {
         isRestoringEQ = false
     }
 
+    // MARK: - Ecualizador compartido entre tus dispositivos
+
+    private static func r2(_ value: Float) -> Double { (Double(value) * 100).rounded() / 100 }
+
+    /// Lo que se manda a tus otros dispositivos (mismo formato que Windows/Android).
+    var eqSyncValue: [String: Any] {
+        [
+            "on": eqEnabled,
+            "g": eqGains.map { Self.r2($0) },
+            "pre": Self.r2(preamp),
+            "p": eqPresetId ?? "",
+            "c": customPresets.map { ["id": $0.id, "name": $0.name, "g": $0.gains.map { Self.r2($0) }] as [String: Any] },
+        ]
+    }
+
+    func applySyncedEQ(_ value: [String: Any]) {
+        func numbers(_ raw: Any?) -> [Float] {
+            (raw as? [Any] ?? []).compactMap { item -> Float? in
+                if let number = item as? NSNumber { return number.floatValue }
+                return nil
+            }
+        }
+        isRestoringEQ = true
+        let gains = numbers(value["g"])
+        if gains.count == EQSettings.frequencies.count { eqGains = gains }
+        if let on = value["on"] as? Bool { eqEnabled = on }
+        if let pre = value["pre"] as? NSNumber { preamp = pre.floatValue }
+        if let preset = value["p"] as? String { eqPresetId = preset.isEmpty ? nil : preset }
+        if let custom = value["c"] as? [Any] {
+            customPresets = custom.compactMap { item -> EQPreset? in
+                guard let dict = item as? [String: Any], let id = dict["id"] as? String, !id.isEmpty else { return nil }
+                let presetGains = numbers(dict["g"])
+                guard presetGains.count == EQSettings.frequencies.count else { return nil }
+                return EQPreset(id: id, name: dict["name"] as? String ?? "Preset", gains: presetGains, isCustom: true)
+            }
+        }
+        isRestoringEQ = false
+        applyEQ()
+        persistEQ()
+    }
+
     private func persistEQ() {
         guard !isRestoringEQ else { return }
         let defaults = UserDefaults.standard

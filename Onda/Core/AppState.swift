@@ -12,6 +12,8 @@ enum SettingsRoute: Hashable {
     case removed
     case youtube
     case appearance
+    case sync
+    case covers
 }
 
 /// Grupo de canciones para agregar a una playlist (desde menús o selección múltiple).
@@ -103,14 +105,29 @@ final class ArtworkCache: @unchecked Sendable {
         return image
     }
 
+    /// Guarda una portada ligera: lado mayor de 640 px en JPEG (nítida en el reproductor y de ~50 KB).
     func store(_ image: UIImage, for id: String) {
         Paths.ensure(Paths.coversDir)
         let url = fileURL(id)
-        if let data = image.jpegData(compressionQuality: 0.9) {
+        let maxSide = max(image.size.width * image.scale, image.size.height * image.scale)
+        let light = maxSide > 640 ? image.resized(maxSide: 640) : image
+        if let data = light.jpegData(compressionQuality: 0.72) {
             try? data.write(to: url, options: .atomic)
         }
-        memory.setObject(image, forKey: id as NSString)
+        memory.setObject(light, forKey: id as NSString)
     }
+
+    /// Guarda los bytes tal cual (imágenes que llegan de tus otros dispositivos).
+    func storeData(_ data: Data, for id: String) {
+        Paths.ensure(Paths.coversDir)
+        try? data.write(to: fileURL(id), options: .atomic)
+        if let image = UIImage(data: data) { memory.setObject(image, forKey: id as NSString) }
+    }
+
+    /// Ruta del archivo de una portada (para la sincronización).
+    func diskURL(_ id: String) -> URL { fileURL(id) }
+
+    func hasFile(_ id: String) -> Bool { FileManager.default.fileExists(atPath: fileURL(id).path) }
 
     /// Olvida la imagen en memoria (sin borrar el archivo).
     func forget(_ id: String) {

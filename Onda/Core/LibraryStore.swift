@@ -91,6 +91,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func scheduleSave() {
+        SyncService.shared.libraryChanged()
         saveTask?.cancel()
         saveTask = Task {
             try? await Task.sleep(nanoseconds: 700_000_000)
@@ -390,6 +391,7 @@ final class LibraryStore: ObservableObject {
         var list = songs
         var idx = index
         var added = 0
+        var arrived: [Song] = []
         for s in incoming where !excludedIds.contains(s.id) {
             if let i = idx[s.id] {
                 var existing = list[i]
@@ -408,11 +410,14 @@ final class LibraryStore: ObservableObject {
             } else {
                 idx[s.id] = list.count
                 list.append(s)
+                arrived.append(s)
                 added += 1
             }
         }
         songs = list
         scheduleSave()
+        // Canciones que pediste con «Agregar a biblioteca» y ya llegaron: se acomodan en su playlist.
+        if !arrived.isEmpty { LibraryAdder.shared.songsArrived(arrived) }
         return added
     }
 
@@ -438,6 +443,7 @@ final class LibraryStore: ObservableObject {
         if recent.count > 40 { recent = Array(recent.prefix(40)) }
         plays.append(PlayEvent(s: id, d: Date()))
         trimPlays()
+        SyncService.shared.recordPlay(id)
         scheduleSave()
     }
 
@@ -527,6 +533,7 @@ final class LibraryStore: ObservableObject {
         recent = []
         recomputeMonthlyTop()
         scheduleSave()
+        SyncService.shared.recordReset()
     }
 
     private func update(_ id: String, _ change: (inout Song) -> Void) {
@@ -570,12 +577,12 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    func restoreExcluded(_ ids: [String]) {
+    func restoreExcluded(_ ids: [String], quiet: Bool = false) {
         let idSet = Set(ids)
         let restored = excluded.filter { idSet.contains($0.id) }
         excluded.removeAll { idSet.contains($0.id) }
         merge(restored)
-        AppState.shared.showToast("Se restauraron \(songCountText(restored.count))")
+        if !quiet { AppState.shared.showToast("Se restauraron \(songCountText(restored.count))") }
     }
 
     func clearExcluded() {
@@ -627,6 +634,8 @@ final class LibraryStore: ObservableObject {
         scheduleSave()
     }
 
+    func ensureFavoritesPlaylistForSync() { ensureFavoritesPlaylist() }
+
     @discardableResult
     private func ensureFavoritesPlaylist() -> UUID {
         if let existing = favoritesPlaylist { return existing.id }
@@ -657,6 +666,9 @@ final class LibraryStore: ObservableObject {
 
     func removeSource(_ chatId: Int64, removeSongs: Bool) {
         sources.removeAll { $0.id == chatId }
+        if Int64(UserDefaults.standard.integer(forKey: Pref.defaultChat)) == chatId {
+            UserDefaults.standard.removeObject(forKey: Pref.defaultChat)
+        }
         if removeSongs {
             let ids = songs.filter { $0.chatId == chatId && !$0.isDownloaded }.map(\.id)
             let idSet = Set(ids)
@@ -1030,3 +1042,83 @@ final class LibraryStore: ObservableObject {
         return text.isEmpty ? nil : text
     }
 }
+
+// MARK: - Chat predeterminado, «Agregar a biblioteca» y sincronización
+
+extension LibraryStore {
+    /// Chat donde «Agregar a biblioteca» manda los enlaces: el único que tienes o el que elegiste.
+    var defaultChat: SourceChat? {
+        if sources.count == 1 { return sources.first }
+        let chosen = Int64(UserDefaults.standard.integer(forKey: Pref.defaultChat))
+        return sources.first { $0.id == chosen }
+    }
+
+    var needsDefaultChoice: Bool { sources.count > 1 && defaultChat == nil }
+
+    func setDefaultChat(_ chatId: Int64) {
+        UserDefaults.standard.set(Int(chatId), forKey: Pref.defaultChat)
+        objectWillChange.send()
+        scheduleSave()
+    }
+
+    func syncSetSources(_ list: [SourceChat]) { sources = list }
+    func syncSetFavorites(_ set: Set<String>) { favorites = set }
+    func syncSetIgnored(_ set: Set<String>) { ignoredDuplicates = set }
+    func syncSetPlaylists(_ list: [Playlist]) { playlists = list }
+
+    /// Géneros que cambiaste en otro dispositivo (en un solo paso).
+    func syncSetGenres(_ changes: [String: String?]) {
+        var list = songs
+        var changed = false
+        for (id, genre) in changes {
+            guard let i = index[id], list.indices.contains(i), list[i].genre != genre else { continue }
+            list[i].genre = genre
+            changed = true
+        }
+        if changed { songs = list }
+    }
+
+    /// Reproducciones sumadas de todos tus dispositivos. Devuelve true si algo cambió.
+    @discardableResult
+    func syncApplyStats(totals: [String: (count: Int, last: Int)], plays newPlays: [PlayEvent], recent newRecent: [String]) -> Bool {
+        var list = songs
+        var changed = false
+        for i in list.indices {
+            let total = totals[list[i].id]
+            let count = total?.count ?? 0
+            let lastSec = total?.last ?? 0
+            if list[i].playCount != count {
+                list[i].playCount = count
+                changed = true
+            }
+            let current = Int((list[i].lastPlayed?.timeIntervalSince1970 ?? 0).rounded(.down))
+            if current != lastSec {
+                list[i].lastPlayed = lastSec > 0 ? Date(timeIntervalSince1970: TimeInterval(lastSec)) : nil
+                changed = true
+            }
+        }
+        if changed { songs = list }
+        if newPlays.count != plays.count { changed = true }
+        plays = newPlays
+        if !newRecent.isEmpty { recent = newRecent }
+        return changed
+    }
+
+    func syncEnsureFavoritesPlaylist() {
+        if !favorites.isEmpty && favoritesPlaylist == nil { ensureFavoritesPlaylistForSync() }
+    }
+
+    func syncSetPlaylistSongs(_ id: UUID, _ songIds: [String]) {
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[i].songIds = songIds
+        playlists[i].updatedAt = Date()
+        scheduleSave()
+    }
+
+    func syncCommit() {
+        rebuildIndex()
+        objectWillChange.send()
+        scheduleSave()
+    }
+}
+

@@ -25,6 +25,16 @@ private struct YTCache: Codable {
     let sections: [YTSection]
 }
 
+/// Playlist pública de YouTube.
+struct YTPlaylist: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let channel: String
+    let thumbnail: String
+    var count: Int = 0
+    var url: String { "https://www.youtube.com/playlist?list=\(id)" }
+}
+
 struct YTError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
@@ -195,6 +205,98 @@ final class YouTubeService: ObservableObject {
             guard !videoId.isEmpty, let snippet = item.obj("snippet") else { return nil }
             return makeVideo(id: videoId, snippet: snippet)
         }
+    }
+
+    // MARK: Playlists
+
+    func searchPlaylists(_ query: String) async throws -> [YTPlaylist] {
+        guard hasKey else { return [] }
+        let key = apiKey.trimmed
+        let json = try await Self.get(path: "/youtube/v3/search", items: [
+            URLQueryItem(name: "part", value: "snippet"),
+            URLQueryItem(name: "type", value: "playlist"),
+            URLQueryItem(name: "maxResults", value: "12"),
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "key", value: key),
+        ])
+        var found: [YTPlaylist] = []
+        for item in (json["items"] as? [Any] ?? []).compactMap({ $0 as? TDObject }) {
+            let id = item.obj("id")?.str("playlistId") ?? ""
+            guard !id.isEmpty, let snippet = item.obj("snippet") else { continue }
+            found.append(Self.makePlaylist(id: id, snippet: snippet, count: 0))
+        }
+        guard !found.isEmpty else { return found }
+        // Cuántas canciones tiene cada una (una sola consulta para todas).
+        if let details = try? await Self.get(path: "/youtube/v3/playlists", items: [
+            URLQueryItem(name: "part", value: "contentDetails"),
+            URLQueryItem(name: "id", value: found.map(\.id).joined(separator: ",")),
+            URLQueryItem(name: "key", value: key),
+        ]) {
+            var counts: [String: Int] = [:]
+            for item in (details["items"] as? [Any] ?? []).compactMap({ $0 as? TDObject }) {
+                counts[item.str("id")] = item.obj("contentDetails")?.int("itemCount") ?? 0
+            }
+            for i in found.indices { found[i].count = counts[found[i].id] ?? 0 }
+        }
+        return found
+    }
+
+    func playlistInfo(_ id: String) async throws -> YTPlaylist? {
+        guard hasKey else { throw YTError(message: "Para leer playlists de YouTube agrega tu clave en Configuración › YouTube.") }
+        let json = try await Self.get(path: "/youtube/v3/playlists", items: [
+            URLQueryItem(name: "part", value: "snippet,contentDetails"),
+            URLQueryItem(name: "id", value: id),
+            URLQueryItem(name: "key", value: apiKey.trimmed),
+        ])
+        guard let item = (json["items"] as? [Any])?.first as? TDObject, let snippet = item.obj("snippet") else { return nil }
+        return Self.makePlaylist(id: id, snippet: snippet, count: item.obj("contentDetails")?.int("itemCount") ?? 0)
+    }
+
+    /// Videos de una playlist (hasta `max`); se omiten los privados y los borrados.
+    func playlistVideos(_ id: String, max: Int = 200) async throws -> [YTVideo] {
+        guard hasKey else { throw YTError(message: "Para leer playlists de YouTube agrega tu clave en Configuración › YouTube.") }
+        var result: [YTVideo] = []
+        var pageToken: String?
+        while result.count < max {
+            var items = [
+                URLQueryItem(name: "part", value: "snippet"),
+                URLQueryItem(name: "playlistId", value: id),
+                URLQueryItem(name: "maxResults", value: "50"),
+                URLQueryItem(name: "key", value: apiKey.trimmed),
+            ]
+            if let pageToken { items.append(URLQueryItem(name: "pageToken", value: pageToken)) }
+            let json = try await Self.get(path: "/youtube/v3/playlistItems", items: items)
+            for item in (json["items"] as? [Any] ?? []).compactMap({ $0 as? TDObject }) {
+                guard let snippet = item.obj("snippet") else { continue }
+                let videoId = snippet.obj("resourceId")?.str("videoId") ?? ""
+                let title = snippet.str("title")
+                guard !videoId.isEmpty, title != "Deleted video", title != "Private video" else { continue }
+                let thumbs = snippet.obj("thumbnails")
+                let thumb = thumbs?.obj("high")?.str("url").nilIfEmpty ?? thumbs?.obj("medium")?.str("url").nilIfEmpty ?? "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg"
+                result.append(YTVideo(
+                    id: videoId,
+                    title: title.htmlDecoded,
+                    channel: snippet.str("videoOwnerChannelTitle").replacingOccurrences(of: " - Topic", with: "").htmlDecoded,
+                    thumbnail: thumb
+                ))
+            }
+            let next = json.str("nextPageToken")
+            if next.isEmpty { break }
+            pageToken = next
+        }
+        return Array(result.prefix(max))
+    }
+
+    private nonisolated static func makePlaylist(id: String, snippet: TDObject, count: Int) -> YTPlaylist {
+        let thumbs = snippet.obj("thumbnails")
+        let thumb = thumbs?.obj("high")?.str("url").nilIfEmpty ?? thumbs?.obj("medium")?.str("url") ?? ""
+        return YTPlaylist(
+            id: id,
+            title: snippet.str("title").htmlDecoded,
+            channel: snippet.str("channelTitle").replacingOccurrences(of: " - Topic", with: "").htmlDecoded,
+            thumbnail: thumb,
+            count: count
+        )
     }
 
     private nonisolated static func makeVideo(id: String, snippet: TDObject) -> YTVideo {

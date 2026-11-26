@@ -4,12 +4,13 @@ import SwiftUI
 /// (TikTok, Instagram, YouTube y lo más escuchado del país). Todo se puede enviar a Telegram.
 struct DiscoverView: View {
     enum Scope: String, CaseIterable, Identifiable {
-        case songs, artists, youtube
+        case songs, artists, playlists, youtube
         var id: String { rawValue }
         var label: String {
             switch self {
             case .songs: return "Canciones"
             case .artists: return "Artistas"
+            case .playlists: return "Playlists"
             case .youtube: return "YouTube"
             }
         }
@@ -34,6 +35,10 @@ struct DiscoverView: View {
     @State private var selectedVideo: YTVideo?
     @State private var showYouTube = false
     @State private var heroPage = 0
+    @State private var playlists: [ImportedPlaylist] = []
+    @State private var playlistsSearched = ""
+    @State private var playlistsWithYouTube = false
+    @State private var linkedPlaylist: ImportedPlaylist?
 
     private var cardWidth: CGFloat { compact ? 128 : 150 }
 
@@ -57,14 +62,19 @@ struct DiscoverView: View {
                 }
             }
             .navigationTitle("Descubrir")
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Buscar canciones o artistas en internet")
-            .onSubmit(of: .search) { runSearch(immediate: true) }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Canciones, artistas, playlists o un enlace")
+            .onSubmit(of: .search) {
+                if !openLinkIfPlaylist(query) { runSearch(immediate: true) }
+            }
             .onChange(of: query) { _, newValue in
+                if newValue.trimmed.hasPrefix("http"), openLinkIfPlaylist(newValue) { return }
                 if newValue.trimmed.isEmpty {
                     searchTask?.cancel()
                     tracks = []
                     artists = []
                     videos = []
+                    playlists = []
+                    playlistsSearched = ""
                     searchError = nil
                     searchedText = ""
                 } else {
@@ -73,6 +83,7 @@ struct DiscoverView: View {
             }
             .onChange(of: scope) { _, newValue in
                 if newValue == .youtube && videos.isEmpty && !query.trimmed.isEmpty { runSearch(immediate: true) }
+                if newValue == .playlists && !query.trimmed.isEmpty && playlistsSearched != query.trimmed { runSearch(immediate: true) }
             }
             .toolbar { toolbarMenu }
             .navigationDestination(for: DiscoverArtist.self) { artist in
@@ -80,6 +91,12 @@ struct DiscoverView: View {
             }
             .navigationDestination(for: DiscoverSection.self) { section in
                 DiscoverTrackListView(section: section)
+            }
+            .navigationDestination(for: ImportedPlaylist.self) { playlist in
+                PlaylistImportView(playlist: playlist)
+            }
+            .navigationDestination(item: $linkedPlaylist) { playlist in
+                PlaylistImportView(playlist: playlist)
             }
             .task {
                 discover.refreshOwned()
@@ -150,6 +167,7 @@ struct DiscoverView: View {
     private var home: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: compact ? 22 : 28) {
+                LibraryAdderBanner()
                 if discover.sections.isEmpty && discover.youtubeTrending.isEmpty {
                     if discover.isLoading {
                         VStack(spacing: 12) {
@@ -366,6 +384,8 @@ struct DiscoverView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 8)
 
+            LibraryAdderBanner()
+
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if searching && currentResultsEmpty {
@@ -378,6 +398,7 @@ struct DiscoverView: View {
                         switch scope {
                         case .songs: songResults
                         case .artists: artistResults
+                        case .playlists: playlistResults
                         case .youtube: youtubeResults
                         }
                     }
@@ -391,6 +412,7 @@ struct DiscoverView: View {
         switch scope {
         case .songs: return tracks.isEmpty
         case .artists: return artists.isEmpty
+        case .playlists: return playlists.isEmpty
         case .youtube: return videos.isEmpty
         }
     }
@@ -440,6 +462,40 @@ struct DiscoverView: View {
     }
 
     @ViewBuilder
+    private var playlistResults: some View {
+        if playlists.isEmpty {
+            if !playlistsSearched.isEmpty && !searching {
+                EmptyStateView(icon: "music.note.list", title: "Sin playlists", message: "Prueba con otras palabras o pega aquí el enlace de una playlist de Spotify, Apple Music, YouTube o Deezer.")
+            }
+        } else {
+            Text(youtube.hasKey
+                 ? (playlistsWithYouTube ? "De Deezer y YouTube." : "De Deezer. Toca «Buscar» para incluir YouTube.") + " ¿Es de Spotify o Apple Music? Pega su enlace en el buscador."
+                 : "De Deezer. Con tu clave de YouTube también salen las de YouTube. ¿Es de Spotify o Apple Music? Pega su enlace en el buscador.")
+                .font(.footnote)
+                .foregroundStyle(Color.secondary)
+                .padding(.horizontal, 20)
+            ForEach(playlists) { playlist in
+                NavigationLink(value: playlist) { PlaylistResultRow(playlist: playlist) }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 20)
+                Divider().padding(.leading, 90)
+            }
+        }
+    }
+
+    /// Si pegaste un enlace de playlist (Spotify, Apple Music, YouTube, Deezer), se abre directo.
+    private func openLinkIfPlaylist(_ text: String) -> Bool {
+        do {
+            guard let playlist = try PlaylistImport.fromLink(text) else { return false }
+            linkedPlaylist = playlist
+            return true
+        } catch {
+            AppState.shared.showToast(error.localizedDescription, isError: true)
+            return true
+        }
+    }
+
+    @ViewBuilder
     private var youtubeResults: some View {
         if !youtube.hasKey {
             EmptyStateView(
@@ -484,6 +540,18 @@ struct DiscoverView: View {
                 searchedText = text
             } catch {
                 if !Task.isCancelled { searchError = error.localizedDescription }
+            }
+            if scope == .playlists {
+                do {
+                    let found = try await PlaylistImport.search(text, includeYouTube: immediate)
+                    if !Task.isCancelled {
+                        playlists = found
+                        playlistsSearched = text
+                        playlistsWithYouTube = immediate && youtube.hasKey
+                    }
+                } catch {
+                    if !Task.isCancelled && playlists.isEmpty { searchError = error.localizedDescription }
+                }
             }
             if immediate && scope == .youtube && youtube.hasKey {
                 do {

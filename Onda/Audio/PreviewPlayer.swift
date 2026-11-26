@@ -14,6 +14,7 @@ final class PreviewPlayer: ObservableObject {
     private var player: AVPlayer?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var statusObservation: NSKeyValueObservation?
 
     private init() {}
 
@@ -28,10 +29,10 @@ final class PreviewPlayer: ObservableObject {
         }
     }
 
-    func play(_ track: DiscoverTrack) async {
+    func play(_ track: DiscoverTrack, retrying: Bool = false) async {
         stop()
         loadingId = track.id
-        guard let url = await DiscoverService.shared.previewURL(for: track) else {
+        guard let url = await DiscoverService.shared.previewURL(for: track, forceFresh: retrying) else {
             if loadingId == track.id { loadingId = nil }
             AppState.shared.showToast("Esta canción no tiene adelanto disponible", isError: true)
             return
@@ -62,6 +63,19 @@ final class PreviewPlayer: ObservableObject {
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.stop() }
         }
+        // Si el enlace ya no sirve, se intenta una vez con uno nuevo; si tampoco, se avisa (antes se quedaba cargando).
+        statusObservation = item.observe(\.status) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            Task { @MainActor in
+                guard let self, self.playingId == track.id || self.loadingId == track.id else { return }
+                if retrying {
+                    self.stop()
+                    AppState.shared.showToast("No se pudo reproducir el adelanto", isError: true)
+                } else {
+                    await self.play(track, retrying: true)
+                }
+            }
+        }
         playingId = track.id
         progress = 0
         newPlayer.play()
@@ -72,6 +86,8 @@ final class PreviewPlayer: ObservableObject {
         timeObserver = nil
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
+        statusObservation?.invalidate()
+        statusObservation = nil
         player?.pause()
         player = nil
         playingId = nil

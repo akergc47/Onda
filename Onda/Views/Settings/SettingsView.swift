@@ -10,6 +10,8 @@ struct SettingsView: View {
     @ObservedObject private var profile = ProfileStore.shared
     @ObservedObject private var youtube = YouTubeService.shared
     @ObservedObject private var lyrics = LyricsStore.shared
+    @ObservedObject private var sync = SyncService.shared
+    @AppStorage(DiscoverService.linkPref) private var linkKind = DiscoverService.LinkKind.youtube.rawValue
 
     @AppStorage(Pref.saveOnPlay) private var saveOnPlay = false
     @AppStorage(Pref.favoritesAutoDownload) private var favoritesAutoDownload = true
@@ -30,6 +32,36 @@ struct SettingsView: View {
                     NavigationLink(value: SettingsRoute.telegram) {
                         SettingsLabel(title: "Telegram", icon: "paperplane.fill", color: Color(red: 0.16, green: 0.58, blue: 0.93), detail: telegramStatus)
                     }
+                    NavigationLink(value: SettingsRoute.sync) {
+                        SettingsLabel(title: "Sincronización", icon: "laptopcomputer.and.iphone", color: Color.indigo, detail: syncStatus)
+                    }
+                }
+
+                Section {
+                    if store.sources.count > 1 {
+                        Picker(selection: Binding(
+                            get: { store.defaultChat?.id ?? 0 },
+                            set: { if $0 != 0 { store.setDefaultChat($0) } }
+                        )) {
+                            if store.defaultChat == nil { Text("Elegir…").tag(Int64(0)) }
+                            ForEach(store.sources) { source in Text(source.title).tag(source.id) }
+                        } label: {
+                            SettingsLabel(title: "Chat predeterminado", icon: "star.fill", color: Color(red: 0.16, green: 0.67, blue: 0.93))
+                        }
+                    } else {
+                        NavigationLink(value: SettingsRoute.telegram) {
+                            SettingsLabel(title: "Chat predeterminado", icon: "star.fill", color: Color(red: 0.16, green: 0.67, blue: 0.93), detail: store.sources.first?.title ?? "Sin chats")
+                        }
+                    }
+                    Picker(selection: $linkKind) {
+                        ForEach(DiscoverService.LinkKind.allCases) { kind in Text(kind.label).tag(kind.rawValue) }
+                    } label: {
+                        SettingsLabel(title: "Tipo de enlace", icon: "link", color: Color.teal)
+                    }
+                } header: {
+                    Text("Agregar a biblioteca")
+                } footer: {
+                    Text("Al tocar «Agregar a biblioteca» en Descubrir o YouTube se manda el enlace a este chat. Cuando el audio llega ahí, la canción aparece en Onda. Para YouTube, con tu clave se manda el video exacto.")
                 }
 
                 Section {
@@ -66,6 +98,9 @@ struct SettingsView: View {
                 Section("Biblioteca") {
                     NavigationLink(value: SettingsRoute.duplicates) {
                         SettingsLabel(title: "Buscar canciones duplicadas", icon: "doc.on.doc.fill", color: Color.orange, detail: store.duplicateGroups.isEmpty ? "Ninguna" : "\(store.duplicateGroups.count)")
+                    }
+                    NavigationLink(value: SettingsRoute.covers) {
+                        SettingsLabel(title: "Portadas", icon: "photo.fill", color: Color.orange, detail: "Buena calidad y poco peso")
                     }
                     NavigationLink(value: SettingsRoute.removed) {
                         SettingsLabel(title: "Canciones quitadas", icon: "arrow.uturn.backward.circle.fill", color: Color.brown, detail: store.excluded.isEmpty ? nil : "\(store.excluded.count)")
@@ -246,7 +281,18 @@ struct SettingsView: View {
             YouTubeSettingsView()
         case .appearance:
             AppearanceSettingsView()
+        case .sync:
+            SyncView()
+        case .covers:
+            CoversView()
         }
+    }
+
+    private var syncStatus: String {
+        guard sync.enabled else { return "Apagada" }
+        if sync.isSyncing { return "…" }
+        guard telegram.isReady else { return "Sin conectar" }
+        return sync.lastSync == nil ? "Activa" : "Al día"
     }
 }
 

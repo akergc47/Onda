@@ -14,6 +14,7 @@ final class TelegramService: ObservableObject {
         case waitPassword(String)
         case waitEmail
         case waitEmailCode(String)
+        case waitQr(String)
         case ready
         case loggingOut
         case unsupported(String)
@@ -44,11 +45,22 @@ final class TelegramService: ObservableObject {
     private var chatPhotoInFlight: Set<Int64> = []
     private var didAutoSync = false
     private var profileDownloadInFlight = false
+    private var sendWaiters: [Int64: CheckedContinuation<Int64, Error>] = [:]
+    private var sendResults: [Int64: Result<Int64, Error>] = [:]
+
+    /// Archivo de Onda en tus Mensajes guardados (datos de sincronización o imágenes).
+    struct SyncFile {
+        let messageId: Int64
+        let name: String
+        let fileId: Int
+        let date: Int
+    }
 
     var apiId: Int { UserDefaults.standard.integer(forKey: "tg.apiId") }
     var apiHash: String { UserDefaults.standard.string(forKey: "tg.apiHash") ?? "" }
     var hasCredentials: Bool { apiId > 0 && !apiHash.isEmpty }
     var isReady: Bool { authState == .ready }
+    var currentUserId: Int64 { myUserId }
 
     private init() {
         lastSync = UserDefaults.standard.object(forKey: "tg.lastSync") as? Date
@@ -98,6 +110,11 @@ final class TelegramService: ObservableObject {
             if let file = update.obj("file") { handleFileProgress(file) }
         case "updateUser":
             if let user = update.obj("user"), myUserId != 0, user.i64("id") == myUserId { applyMe(user) }
+        case "updateMessageSendSucceeded":
+            finishSend(update.i64("old_message_id"), .success(update.obj("message")?.i64("id") ?? 0))
+        case "updateMessageSendFailed":
+            let text = update.obj("error")?.str("message") ?? ""
+            finishSend(update.i64("old_message_id"), .failure(TDError(code: 0, message: text.isEmpty ? "Telegram no pudo subir el archivo." : text)))
         default:
             break
         }
@@ -131,7 +148,7 @@ final class TelegramService: ObservableObject {
         case "authorizationStateWaitPremiumPurchase":
             authState = .unsupported("Telegram pide una compra para iniciar sesión con este número. Inicia sesión primero en la app oficial e inténtalo de nuevo.")
         case "authorizationStateWaitOtherDeviceConfirmation":
-            authState = .unsupported("Telegram pidió confirmar el acceso con código QR. Intenta de nuevo con tu número de teléfono.")
+            authState = .waitQr(state.str("link"))
         case "authorizationStateReady":
             authState = .ready
             errorMessage = nil
@@ -170,7 +187,7 @@ final class TelegramService: ObservableObject {
             "system_language_code": Locale.preferredLanguages.first ?? "es",
             "device_model": "iPhone",
             "system_version": UIDevice.current.systemVersion,
-            "application_version": "1.0",
+            "application_version": "1.3",
         ]
         Task {
             do {
@@ -245,6 +262,17 @@ final class TelegramService: ObservableObject {
         run { _ = try await self.send(["@type": "logOut"]) }
     }
 
+    /// Entrar con código QR (lo escanea otro teléfono con tu cuenta).
+    func requestQrLogin() {
+        guard !isBusy else { return }
+        run { _ = try await self.send(["@type": "requestQrCodeAuthentication", "other_user_ids": [Int64]()]) }
+    }
+
+    /// Aprueba desde este iPhone el inicio de sesión de otro dispositivo (código QR de Telegram).
+    func confirmQrLogin(_ link: String) async throws {
+        _ = try await send(["@type": "confirmQrCodeAuthentication", "link": link])
+    }
+
     /// Borra el api_id/api_hash y la sesión de este iPhone.
     func resetCredentials() {
         UserDefaults.standard.removeObject(forKey: "tg.apiId")
@@ -272,6 +300,9 @@ final class TelegramService: ObservableObject {
             applyMe(me)
         }
         await loadChats()
+        // Primero se traen tus datos de tus otros dispositivos (chats, favoritas, playlists…).
+        await SyncService.shared.sync(.login)
+        LibraryAdder.shared.resume()
         let autoSync = UserDefaults.standard.bool(forKey: "settings.autoSync")
         if autoSync, !didAutoSync, !LibraryStore.shared.sources.isEmpty {
             didAutoSync = true
@@ -414,7 +445,7 @@ final class TelegramService: ObservableObject {
         return TGChat(id: chat.i64("id"), title: title, kind: kind, miniThumb: mini, isSavedMessages: false, photoFileId: photoId)
     }
 
-    private func savedMessagesChatId() async throws -> Int64 {
+    func savedMessagesChatId() async throws -> Int64 {
         if myUserId == 0 {
             let me = try await send(["@type": "getMe"])
             myUserId = me.i64("id")
@@ -461,6 +492,124 @@ final class TelegramService: ObservableObject {
         if newCount > 0 {
             AppState.shared.showToast("Se agregaron \(songCountText(newCount)) a tu biblioteca")
         }
+        SyncService.shared.libraryScanned()
+    }
+
+    // MARK: - Buscar chats (sin mostrar toda tu lista)
+
+    /// Busca chats por nombre, @usuario o enlace t.me.
+    func findChats(_ query: String) async -> [TGChat] {
+        let q = query.trimmed
+        guard isReady, !q.isEmpty else { return [] }
+        var result: [TGChat] = []
+        var seen = Set<Int64>()
+        if let username = Self.username(from: q), let chat = try? await send(["@type": "searchPublicChat", "username": username]) {
+            let made = makeChat(chat, archived: false)
+            if seen.insert(made.id).inserted { result.append(made) }
+        }
+        for type in ["searchChats", "searchChatsOnServer"] {
+            if type == "searchChatsOnServer" && result.count >= 5 { break }
+            guard let found = try? await send(["@type": type, "query": q, "limit": 20]) else { continue }
+            for id in (found["chat_ids"] as? [Any] ?? []).map({ tdInt64($0) }) where seen.insert(id).inserted {
+                if let chat = try? await send(["@type": "getChat", "chat_id": id]) { result.append(makeChat(chat, archived: false)) }
+            }
+        }
+        if let savedId = try? await savedMessagesChatId() {
+            result = result.map { $0.id == savedId ? TGChat(id: savedId, title: "Mensajes guardados", kind: "Tu nube personal de Telegram", miniThumb: nil, isSavedMessages: true) : $0 }
+        }
+        return result
+    }
+
+    func savedMessagesChat() async -> TGChat? {
+        guard let id = try? await savedMessagesChatId() else { return nil }
+        return TGChat(id: id, title: "Mensajes guardados", kind: "Tu nube personal de Telegram", miniThumb: nil, isSavedMessages: true)
+    }
+
+    private static func username(from text: String) -> String? {
+        if let range = text.range(of: #"(t\.me|telegram\.me)/[A-Za-z0-9_]{4,}"#, options: [.regularExpression, .caseInsensitive]) {
+            return String(text[range].split(separator: "/").last ?? "")
+        }
+        guard text.hasPrefix("@") else { return nil }
+        let name = String(text.dropFirst())
+        return name.range(of: "^[A-Za-z][A-Za-z0-9_]{3,31}$", options: .regularExpression) != nil ? name : nil
+    }
+
+    // MARK: - Archivos de sincronización (Mensajes guardados)
+
+    func listSyncFiles(chatId: Int64) async throws -> [SyncFile] {
+        var out: [SyncFile] = []
+        var from: Int64 = 0
+        for _ in 0..<3 {
+            let response = try await send([
+                "@type": "searchChatMessages",
+                "chat_id": chatId,
+                "query": "",
+                "from_message_id": from,
+                "offset": 0,
+                "limit": 100,
+                "filter": ["@type": "searchMessagesFilterDocument"] as TDObject,
+            ])
+            let messages = (response["messages"] as? [Any] ?? []).compactMap { $0 as? TDObject }
+            if messages.isEmpty { break }
+            for message in messages {
+                if message.obj("sending_state") != nil { continue }
+                guard let content = message.obj("content"), content.tdType == "messageDocument", let document = content.obj("document") else { continue }
+                let name = document.str("file_name")
+                guard name.hasPrefix("onda-sync") || name.hasPrefix("onda-img-") else { continue }
+                let fileId = document.obj("document")?.int("id") ?? 0
+                guard fileId != 0 else { continue }
+                out.append(SyncFile(messageId: message.i64("id"), name: name, fileId: fileId, date: Int(message.i64("date"))))
+            }
+            let next = response["next_from_message_id"] != nil ? response.i64("next_from_message_id") : (messages.last?.i64("id") ?? 0)
+            if next == 0 || next == from { break }
+            from = next
+        }
+        return out
+    }
+
+    func downloadFileData(fileId: Int) async throws -> Data {
+        let url = try await downloadFile(id: fileId, priority: 8, progress: nil)
+        return try Data(contentsOf: url)
+    }
+
+    /// Sube un archivo como documento y espera a que Telegram termine. Devuelve el id final del mensaje.
+    func sendDocument(path: String, caption: String, to chatId: Int64) async throws -> Int64 {
+        let message = try await send([
+            "@type": "sendMessage",
+            "chat_id": chatId,
+            "input_message_content": [
+                "@type": "inputMessageDocument",
+                "document": ["@type": "inputFileLocal", "path": path] as TDObject,
+                "disable_content_type_detection": true,
+                "caption": ["@type": "formattedText", "text": caption] as TDObject,
+            ] as TDObject,
+        ])
+        let tempId = message.i64("id")
+        if message.obj("sending_state") == nil { return tempId }
+        if let early = sendResults.removeValue(forKey: tempId) { return try early.get() }
+        return try await withCheckedThrowingContinuation { continuation in
+            sendWaiters[tempId] = continuation
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 150_000_000_000)
+                if let waiter = self.sendWaiters.removeValue(forKey: tempId) {
+                    waiter.resume(throwing: TDError(code: 0, message: "Telegram tardó demasiado en subir el archivo."))
+                }
+            }
+        }
+    }
+
+    private func finishSend(_ oldId: Int64, _ result: Result<Int64, Error>) {
+        if let waiter = sendWaiters.removeValue(forKey: oldId) {
+            waiter.resume(with: result)
+        } else {
+            sendResults[oldId] = result
+            if sendResults.count > 40 { sendResults.removeAll() }
+        }
+    }
+
+    func deleteMessages(chatId: Int64, ids: [Int64]) async throws {
+        guard !ids.isEmpty else { return }
+        _ = try await send(["@type": "deleteMessages", "chat_id": chatId, "message_ids": ids, "revoke": true])
     }
 
     private func fetchSongs(chatId: Int64, chatTitle: String, progress: (Int) -> Void) async throws -> [Song] {
