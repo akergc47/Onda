@@ -22,8 +22,12 @@ enum YTLayout: String, CaseIterable, Identifiable {
 
 /// Pestaña YouTube: búsqueda y recomendaciones según lo que más escuchas.
 struct YouTubeView: View {
+    /// true cuando se abre como hoja desde Descubrir.
+    var showsCloseButton = false
+
     @ObservedObject private var youtube = YouTubeService.shared
     @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
     @AppStorage(Pref.ytLayout) private var layoutRaw = YTLayout.grid.rawValue
 
     @State private var query = ""
@@ -57,6 +61,11 @@ struct YouTubeView: View {
                 }
             }
             .toolbar {
+                if showsCloseButton {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Cerrar") { dismiss() }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Picker("Vista", selection: $layoutRaw) {

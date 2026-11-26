@@ -26,7 +26,7 @@ final class AppState: ObservableObject {
     static let shared = AppState()
 
     enum Tab: Hashable {
-        case home, youtube, library, search, settings
+        case home, discover, library, search, settings
     }
 
     struct Toast: Identifiable, Equatable {

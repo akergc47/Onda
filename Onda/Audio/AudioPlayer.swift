@@ -209,6 +209,7 @@ final class AudioPlayer: ObservableObject {
     /// Reproduce una lista empezando por la posición indicada.
     func play(songs input: [Song], startAt start: Int = 0, shuffled: Bool = false) {
         guard !input.isEmpty else { return }
+        PreviewPlayer.shared.stop()
         // Nunca repite la misma canción aunque esté en varios chats.
         let startId = input.indices.contains(start) ? input[start].id : input[0].id
         var list = input
@@ -255,6 +256,7 @@ final class AudioPlayer: ObservableObject {
 
     func play() {
         guard current != nil else { return }
+        PreviewPlayer.shared.stop()
         guard file != nil else {
             if !isLoading { loadCurrent(autoplay: true) }
             return

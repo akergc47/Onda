@@ -81,6 +81,19 @@ final class YouTubeService: ObservableObject {
         return try await YouTubeService.searchVideos(query: query, key: apiKey.trimmed, max: 25)
     }
 
+    /// Lo más visto hoy en música en tu país (para la pestaña Descubrir).
+    func trending() async throws -> [YTVideo] {
+        guard hasKey else { throw YTError(message: "Agrega tu clave de YouTube en Configuración › YouTube.") }
+        let region = UserDefaults.standard.string(forKey: Pref.ytRegion) ?? "MX"
+        return try await YouTubeService.trendingMusic(region: region, key: apiKey.trimmed)
+    }
+
+    /// Primer video que coincide con la búsqueda (para enviar el enlace exacto).
+    func firstVideo(for query: String) async -> YTVideo? {
+        guard hasKey else { return nil }
+        return try? await YouTubeService.searchVideos(query: query, key: apiKey.trimmed, max: 1).first
+    }
+
     // MARK: - Recomendaciones
 
     /// Recomendaciones según los artistas que más escuchaste este mes (se guardan 12 horas para no gastar cuota).
