@@ -27,9 +27,9 @@ struct ExploreView: View {
                 if let message { Text(message).font(.subheadline).foregroundStyle(Color.secondary).listRowSeparator(.hidden) }
 
                 switch scope {
-                case .songs, .free:
+                case .songs:
                     ForEach(songs) { OnlineRow(song: $0, list: songs) }
-                case .albums:
+                case .albums, .free:
                     ForEach(albums) { AlbumRow(album: $0) }
                 case .artists:
                     ForEach(artists) { artist in
@@ -56,7 +56,7 @@ struct ExploreView: View {
         let term = query.trimmed
         songs = []; albums = []; artists = []; loading = false
         message = term.isEmpty
-            ? (scope == .free ? "Música con licencia libre: se escucha completa y se puede descargar." : "Con suscripción a Apple Music se escuchan completas; sin ella, 30 segundos.")
+            ? (scope == .free ? "Discos con licencia libre: se escuchan completos y se pueden descargar." : "Con suscripción a Apple Music se escuchan completas; sin ella, 30 segundos.")
             : nil
         guard !term.isEmpty else { return }
         // Espera a que termines de escribir para no gastar búsquedas.
@@ -69,7 +69,7 @@ struct ExploreView: View {
             case .songs: songs = try await Catalog.songs(term); empty = songs.isEmpty
             case .albums: albums = try await Catalog.albums(term); empty = albums.isEmpty
             case .artists: artists = try await Catalog.artists(term); empty = artists.isEmpty
-            case .free: songs = try await Catalog.freeSongs(term); empty = songs.isEmpty
+            case .free: albums = try await Catalog.freeAlbums(term); empty = albums.isEmpty
             }
             if empty { message = "Sin resultados." }
         } catch {
@@ -178,6 +178,10 @@ struct AlbumPage: View {
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(songs.isEmpty)
+                if songs.contains(where: { $0.remote?.url != nil }) {
+                    Button("Descargar álbum") { Importer.shared.downloadOnline(songs) }
+                        .buttonStyle(.borderless)
+                }
             }
             .frame(maxWidth: .infinity)
             .listRowSeparator(.hidden)

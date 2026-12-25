@@ -32,3 +32,9 @@ No descarga de YouTube, Spotify ni Apple Music protegido.
 ## Compilar
 
 Cada cambio en `main` compila la app y publica una versión en Releases.
+
+## Explorar e importar (2.1)
+
+- **Explorar**: busca canciones, álbumes y artistas. Con Apple Music suenan completas; sin suscripción, 30 s.
+- **Libre**: discos con licencia Creative Commons (Internet Archive) que sí se pueden descargar.
+- **Configuración › Agregar música**: lee tu biblioteca de la app Música o de Spotify (cuenta Premium con tu propio Client ID, o un CSV de Exportify).

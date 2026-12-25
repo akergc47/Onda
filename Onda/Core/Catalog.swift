@@ -15,7 +15,7 @@ struct CatalogArtist: Identifiable, Hashable {
     let genre: String
 }
 
-/// Búsqueda por internet: catálogo de Apple (todo, para escuchar) y Openverse (música libre, para descargar).
+/// Búsqueda por internet: catálogo de Apple (todo, para escuchar) e Internet Archive (música libre, para descargar).
 enum Catalog {
     static var region: String { (Locale.current.region?.identifier ?? "MX").lowercased() }
 
@@ -35,7 +35,8 @@ enum Catalog {
     }
 
     static func tracks(ofAlbum id: String) async throws -> [Song] {
-        try await apple("lookup", ["id": id, "entity": "song", "limit": "200"]).compactMap(song)
+        if id.hasPrefix("ia:") { return try await freeTracks(String(id.dropFirst(3))) }
+        return try await apple("lookup", ["id": id, "entity": "song", "limit": "200"]).compactMap(song)
     }
 
     static func albums(ofArtist id: String) async throws -> [CatalogAlbum] {
@@ -98,23 +99,55 @@ enum Catalog {
                             year: String((item["releaseDate"] as? String ?? "").prefix(4)), tracks: item["trackCount"] as? Int ?? 0)
     }
 
-    // MARK: Música libre (licencias Creative Commons)
+    // MARK: Música libre (sellos con licencia Creative Commons en Internet Archive)
 
-    static func freeSongs(_ term: String) async throws -> [Song] {
-        var components = URLComponents(string: "https://api.openverse.org/v1/audio/")!
+    static func freeAlbums(_ term: String) async throws -> [CatalogAlbum] {
+        let words = term.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty && !["AND", "OR", "NOT"].contains($0) }
+        guard !words.isEmpty else { return [] }
+        var components = URLComponents(string: "https://archive.org/advancedsearch.php")!
         components.queryItems = [
-            URLQueryItem(name: "q", value: term),
-            URLQueryItem(name: "page_size", value: "20"),
-            URLQueryItem(name: "category", value: "music"),
+            URLQueryItem(name: "q", value: "(\(words.joined(separator: " "))) AND collection:netlabels AND mediatype:audio"),
+            URLQueryItem(name: "fl[]", value: "identifier"),
+            URLQueryItem(name: "fl[]", value: "title"),
+            URLQueryItem(name: "fl[]", value: "creator"),
+            URLQueryItem(name: "sort[]", value: "downloads desc"),
+            URLQueryItem(name: "rows", value: "30"),
+            URLQueryItem(name: "output", value: "json"),
         ]
         let json = try await object(components.url!)
-        return (json["results"] as? [[String: Any]] ?? []).compactMap { item in
-            guard let id = item["id"] as? String, let title = item["title"] as? String, let url = item["url"] as? String else { return nil }
-            var ref = RemoteRef()
-            ref.url = url
-            ref.artwork = item["thumbnail"] as? String
-            return Song.online(id: "libre-\(id)", title: title, artist: item["creator"] as? String ?? Song.unknownArtist,
-                               album: nil, duration: Double(item["duration"] as? Int ?? 0) / 1000, origin: "Música libre", remote: ref)
+        let docs = (json["response"] as? [String: Any])?["docs"] as? [[String: Any]] ?? []
+        return docs.compactMap { item in
+            guard let id = item["identifier"] as? String else { return nil }
+            return CatalogAlbum(id: "ia:\(id)", name: text(item["title"]) ?? id, artist: text(item["creator"]) ?? Song.unknownArtist,
+                                artwork: "https://archive.org/services/img/\(id)", year: "Libre", tracks: 0)
         }
+    }
+
+    private static func freeTracks(_ id: String) async throws -> [Song] {
+        guard let url = URL(string: "https://archive.org/metadata/\(id)") else { return [] }
+        let json = try await object(url)
+        let info = json["metadata"] as? [String: Any]
+        let files = (json["files"] as? [[String: Any]] ?? [])
+            .filter { ($0["name"] as? String)?.lowercased().hasSuffix(".mp3") == true }
+        // Si hay varias copias de una canción, se queda la original.
+        let originals = files.filter { $0["source"] as? String == "original" }
+        return (originals.isEmpty ? files : originals)
+            .sorted { ($0["name"] as? String ?? "") < ($1["name"] as? String ?? "") }
+            .compactMap { file -> Song? in
+                guard let name = file["name"] as? String,
+                      let path = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return nil }
+                var ref = RemoteRef()
+                ref.url = "https://archive.org/download/\(id)/\(path)"
+                ref.artwork = "https://archive.org/services/img/\(id)"
+                let length = (file["length"] as? String ?? "").split(separator: ":").reduce(0.0) { $0 * 60 + (Double($1) ?? 0) }
+                return Song.online(id: "libre-\(id)/\(name)",
+                                   title: text(file["title"]) ?? (name as NSString).deletingPathExtension,
+                                   artist: text(file["artist"]) ?? text(file["creator"]) ?? text(info?["creator"]) ?? Song.unknownArtist,
+                                   album: text(info?["title"]), duration: length, origin: "Música libre", remote: ref)
+            }
+    }
+
+    private static func text(_ value: Any?) -> String? {
+        (value as? String) ?? (value as? [String])?.first
     }
 }

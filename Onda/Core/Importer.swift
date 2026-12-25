@@ -84,6 +84,13 @@ final class Importer: ObservableObject {
     }
 
     /// Descarga una canción de música libre.
+    func downloadOnline(_ list: [Song]) {
+        let free = list.filter { $0.remote?.url != nil }
+        guard !free.isEmpty else { return }
+        AppState.shared.showToast("Descargando \(songCountText(free.count))…")
+        start(free.map { .online($0) }, emptyMessage: "")
+    }
+
     func downloadOnline(_ song: Song) {
         AppState.shared.showToast("Descargando «\(song.title)»…")
         start([.online(song)], emptyMessage: "")

@@ -33,7 +33,7 @@ jobs:
 
       - name: Compilar (sin firmar)
         run: |
-          VERSION="2.0.$BUILD"
+          VERSION="2.1.$BUILD"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           xcodebuild \
             -project Onda.xcodeproj \
