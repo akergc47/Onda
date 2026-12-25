@@ -44,3 +44,9 @@ Cada cambio en `main` compila la app y publica una versión en Releases.
 - Las canciones en línea se escuchan completas en el reproductor oficial de YouTube (opcional: tu clave gratuita en Configuración › Reproducción en línea).
 - Ya no usa la biblioteca ni la suscripción de Apple Music.
 - Playlists: portada con 4 canciones y botón para descargar lo que tiene licencia libre.
+
+## Onda 2.3: widget «Reproduciendo ahora»
+
+Widget grande con portada, anterior / pausa / siguiente y la cola (hasta 20 canciones, de 5 en 5, con flechas). La cola solo lista lo que suena dentro de Onda (descargado o música libre).
+
+Al instalar con SideStore o AltStore elige **conservar las extensiones** (Keep App Extensions). Luego, en la pantalla de inicio: mantén presionado → **+** → Onda → widget grande.

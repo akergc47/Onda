@@ -26,8 +26,12 @@ final class AudioPlayer: ObservableObject {
     static let shared = AudioPlayer()
 
     // Cola
-    @Published private(set) var queue: [Song] = []
-    @Published private(set) var index = 0
+    @Published private(set) var queue: [Song] = [] {
+        didSet { persistQueue() }
+    }
+    @Published private(set) var index = 0 {
+        didSet { UserDefaults.standard.set(index, forKey: "player.index") }
+    }
     @Published private(set) var isPlaying = false
     @Published private(set) var isLoading = false
     private(set) var currentTime: Double = 0 {
@@ -101,6 +105,7 @@ final class AudioPlayer: ObservableObject {
         observeSystemEvents()
         configureRemoteCommands()
         engine.prepare()
+        restoreQueue()
         remote.onEnd = { [weak self] in
             guard let self, self.isPlaying else { return }
             self.trackEnded()
@@ -420,6 +425,44 @@ final class AudioPlayer: ObservableObject {
         var upcoming = upNext
         upcoming.move(fromOffsets: source, toOffset: destination)
         queue = Array(queue[...index]) + upcoming
+    }
+
+    func jump(toSongId id: String) {
+        guard let target = queue.indices.first(where: { $0 > index && queue[$0].id == id })
+                ?? queue.firstIndex(where: { $0.id == id }) else { return }
+        index = target
+        loadCurrent(autoplay: true)
+    }
+
+    /// Suena dentro de Onda (archivo descargado o música libre), sin abrir YouTube.
+    func playsInApp(_ song: Song) -> Bool {
+        song.remote?.url != nil || LibraryStore.shared.localURL(for: song.id) != nil
+    }
+
+    func waitUntilLoaded() async {
+        await loadTask?.value
+    }
+
+    // MARK: - Cola guardada (para que el widget funcione aunque la app se haya cerrado)
+
+    private static var queueFile: URL { Paths.support.appendingPathComponent("queue.json") }
+
+    private func persistQueue() {
+        let songs = queue
+        let url = Self.queueFile
+        Task.detached(priority: .utility) {
+            if let data = try? JSONEncoder().encode(songs) { try? data.write(to: url, options: .atomic) }
+        }
+    }
+
+    private func restoreQueue() {
+        guard let data = try? Data(contentsOf: Self.queueFile),
+              let songs = try? JSONDecoder().decode([Song].self, from: data), !songs.isEmpty else { return }
+        let saved = UserDefaults.standard.integer(forKey: "player.index")
+        queue = songs
+        originalQueue = songs
+        index = songs.indices.contains(saved) ? saved : 0
+        duration = current?.duration ?? 0
     }
 
     // MARK: - Temporizador

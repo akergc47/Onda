@@ -11,10 +11,14 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - Onda
+      - Shared
+    dependencies:
+      - target: OndaWidget
     info:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: Onda
+        ALTAppGroups: [group.com.onda.musica]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
@@ -34,7 +38,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.onda.musica
         PRODUCT_NAME: Onda
-        MARKETING_VERSION: "2.2"
+        MARKETING_VERSION: "2.3"
         CURRENT_PROJECT_VERSION: "7"
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
@@ -44,3 +48,29 @@ targets:
         SWIFT_OPTIMIZATION_LEVEL: "-Osize"
         SWIFT_COMPILATION_MODE: wholemodule
         DEAD_CODE_STRIPPING: true
+  OndaWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - OndaWidget
+      - Shared
+    info:
+      path: Support/Widget-Info.plist
+      properties:
+        CFBundleDisplayName: Onda
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ALTAppGroups: [group.com.onda.musica]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.onda.musica.widget
+        PRODUCT_NAME: OndaWidget
+        MARKETING_VERSION: "2.3"
+        CURRENT_PROJECT_VERSION: "7"
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
+        SKIP_INSTALL: true

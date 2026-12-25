@@ -11,6 +11,7 @@ struct OndaApp: App {
     init() {
         Pref.registerDefaults()
         Paths.removeLegacyData()
+        WidgetPublisher.shared.start()
     }
 
     var body: some Scene {

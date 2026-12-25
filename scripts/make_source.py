@@ -27,7 +27,7 @@ source = {
             "minOSVersion": "17.0",
         }],
         "appPermissions": {
-            "entitlements": [],
+            "entitlements": ["com.apple.security.application-groups"],
             "privacy": {
                 "NSLocalNetworkUsageDescription": "Descarga canciones de tu servidor en casa.",
             },
