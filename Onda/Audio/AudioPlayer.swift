@@ -144,7 +144,8 @@ final class AudioPlayer: ObservableObject {
     }
 
     private func handleInterruption(typeRaw: UInt?, optionsRaw: UInt?) {
-        guard let typeRaw, let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
+        // Con Apple Music el sistema maneja las interrupciones.
+        guard remote.kind != .apple, let typeRaw, let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
         switch type {
         case .began:
             wasPlayingBeforeInterruption = isPlaying
@@ -265,7 +266,7 @@ final class AudioPlayer: ObservableObject {
         guard current != nil else { return }
         if remote.kind != .none {
             guard !isPlaying else { return }
-            activateSession()
+            if remote.kind == .stream { activateSession() }
             remote.play()
             isPlaying = true
             startTicker()
@@ -492,7 +493,6 @@ final class AudioPlayer: ObservableObject {
 
     private func openOnline(_ song: Song, token: Int) async throws {
         engine.pause()
-        activateSession()
         var ref = song.remote ?? RemoteRef()
         if let address = ref.url, let url = URL(string: address) {
             remote.stream(url)
