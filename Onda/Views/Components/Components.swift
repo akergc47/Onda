@@ -448,13 +448,20 @@ struct PlaylistCover: View {
         }
     }
 
-    @ViewBuilder
-    private var mosaic: some View {
-        // Primero canciones de álbumes distintos, para que no se repita la misma portada.
+    /// Primero canciones de álbumes distintos, para que no se repita la misma portada.
+    private var coverSongs: [Song] {
         let all = store.songs(in: playlist)
         var seen = Set<String>()
         var songs = Array(all.filter { seen.insert("\($0.album ?? $0.id)|\($0.artist)").inserted }.prefix(4))
-        if songs.count < 4 { songs += all.filter { song in !songs.contains { $0.id == song.id } }.prefix(4 - songs.count) }
+        if songs.count < 4 {
+            songs += all.filter { song in !songs.contains { $0.id == song.id } }.prefix(4 - songs.count)
+        }
+        return songs
+    }
+
+    @ViewBuilder
+    private var mosaic: some View {
+        let songs = coverSongs
         if songs.count >= 4 {
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
