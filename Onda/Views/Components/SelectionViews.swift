@@ -12,10 +12,6 @@ struct SongSelectionBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            barButton("Descargar", icon: "arrow.down.circle") {
-                store.download(songs)
-                onDone()
-            }
             barButton("Me gusta", icon: "heart") {
                 store.setFavorite(songs.map(\.id), true)
                 onDone()
@@ -23,12 +19,7 @@ struct SongSelectionBar: View {
             barButton("Playlist", icon: "text.badge.plus") {
                 app.songsForPlaylist = songs
             }
-            barButton("Sin descarga", icon: "icloud.slash") {
-                store.removeDownloads(songs.map(\.id))
-                AppState.shared.showToast("Se quitaron las descargas")
-                onDone()
-            }
-            barButton("Quitar", icon: "trash", destructive: true) {
+            barButton("Borrar", icon: "trash", destructive: true) {
                 confirmDelete = true
             }
         }
@@ -41,13 +32,13 @@ struct SongSelectionBar: View {
         .shadow(color: Color.black.opacity(0.18), radius: 12, y: 4)
         .padding(.horizontal, 10)
         .padding(.bottom, 6)
-        .confirmationDialog("¿Quitar \(songCountText(songs.count)) de tu biblioteca?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Quitar de la biblioteca", role: .destructive) {
+        .confirmationDialog("¿Borrar \(songCountText(songs.count)) del iPhone?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Borrar", role: .destructive) {
                 store.removeSongs(songs.map(\.id))
                 onDone()
             }
         } message: {
-            Text("No se borran de Telegram. Puedes restaurarlas en Configuración › Canciones quitadas.")
+            Text("Se borran también los archivos. No se puede deshacer.")
         }
     }
 

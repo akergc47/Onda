@@ -5,7 +5,7 @@ struct DuplicateReview: Identifiable {
     let groups: [[Song]]
 }
 
-/// Busca canciones repetidas (en el mismo chat o en chats distintos).
+/// Busca canciones repetidas (mismo título y artista).
 struct DuplicatesView: View {
     @EnvironmentObject private var store: LibraryStore
     @State private var review: DuplicateReview? = nil
@@ -18,7 +18,7 @@ struct DuplicatesView: View {
                     SettingsLabel(title: "No repetir canciones duplicadas", icon: "square.on.square", color: Color.indigo)
                 }
             } footer: {
-                Text("Con esto activado, solo ves y escuchas una versión de cada canción. Aquí puedes elegir cuál conservar y quitar las demás de tu biblioteca.")
+                Text("Con esto activado, solo ves y escuchas una versión de cada canción. Aquí puedes elegir cuál conservar y borrar las demás del iPhone.")
             }
 
             if groups.isEmpty {
@@ -76,7 +76,7 @@ struct DuplicatesView: View {
                                     Text(group.title)
                                         .foregroundStyle(Color.primary)
                                         .lineLimit(1)
-                                    Text("\(group.songs.count) copias · \(Set(group.songs.map(\.sourceTitle)).count) chat(s)")
+                                    Text("\(group.songs.count) copias")
                                         .font(.footnote)
                                         .foregroundStyle(Color.secondary)
                                 }
@@ -229,12 +229,9 @@ struct DuplicateCompareView: View {
                 infoRow("Duración", formatTime(song.duration))
                 infoRow("Calidad", song.qualityLabel, highlight: isBest && group.count > 1)
                 infoRow("Peso", formatBytes(song.size))
-                infoRow("Chat", song.sourceTitle)
+                infoRow("Origen", song.sourceTitle)
             }
             HStack(spacing: 6) {
-                if song.isDownloaded {
-                    tag("Descargada", color: Color.green)
-                }
                 if isBest && group.count > 1 {
                     tag("Mejor calidad", color: Theme.accent)
                 }

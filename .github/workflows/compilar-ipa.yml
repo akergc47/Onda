@@ -5,41 +5,36 @@ on:
   push:
     branches: [main, master]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     name: Compilar Onda.ipa
-    runs-on: macos-latest
-    timeout-minutes: 60
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    env:
+      BUILD: ${{ github.run_number }}
     steps:
       - name: Descargar el código
         uses: actions/checkout@v4
 
-      - name: Buscar la carpeta del proyecto
+      - name: Elegir el Xcode más nuevo (estable)
         run: |
-          ARCHIVO=$(find . -name project.yml -not -path "*/.git/*" | head -n 1)
-          if [ -z "$ARCHIVO" ]; then
-            echo "No encontré project.yml. Revisa que subiste todos los archivos."
-            exit 1
-          fi
-          echo "PROJ_DIR=$(dirname "$ARCHIVO")" >> "$GITHUB_ENV"
-
-      - name: Usar el Xcode más reciente
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: latest-stable
+          XC=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -n 1)
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
 
       - name: Instalar XcodeGen
         run: brew install xcodegen
 
       - name: Generar el proyecto de Xcode
-        run: |
-          cd "$PROJ_DIR"
-          mkdir -p Support
-          xcodegen generate
+        run: xcodegen generate
 
-      - name: Compilar la app (sin firmar)
+      - name: Compilar (sin firmar)
         run: |
-          cd "$PROJ_DIR"
+          VERSION="2.0.$BUILD"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           xcodebuild \
             -project Onda.xcodeproj \
             -scheme Onda \
@@ -47,24 +42,37 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
-            -skipPackagePluginValidation \
-            -quiet \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build
+            build > build.log 2>&1 || true
+          grep -E "error:|BUILD (SUCCEEDED|FAILED)" build.log | sort -u | head -n 60 || true
+          grep -E "error:" build.log | sort -u | head -n 30 | while read -r line; do echo "::error::$line"; done
+          grep -q "BUILD SUCCEEDED" build.log
 
       - name: Empaquetar Onda.ipa
         run: |
-          cd "$PROJ_DIR"
-          mkdir -p Payload
+          mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Onda.app Payload/
-          zip -qry "$GITHUB_WORKSPACE/Onda.ipa" Payload
-          ls -lh "$GITHUB_WORKSPACE/Onda.ipa"
+          zip -qry Onda.ipa Payload
+          ls -lh Onda.ipa
 
-      - name: Subir Onda.ipa
+      - name: Subir Onda.ipa (Artifacts)
         uses: actions/upload-artifact@v4
         with:
           name: Onda-ipa
           path: Onda.ipa
-          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publicar versión (Releases + fuente AltStore/SideStore)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES=$(git log -1 --pretty=%s)
+          python3 scripts/make_source.py "${{ github.repository }}" "${{ github.ref_name }}" "$VERSION" "$BUILD" Onda.ipa "$NOTES"
+          gh release create "build-$BUILD" Onda.ipa altstore-source.json \
+            --title "Onda $VERSION" \
+            --notes "$NOTES" \
+            --latest

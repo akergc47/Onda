@@ -3,7 +3,6 @@ import SwiftUI
 struct HomeView: View {
     @EnvironmentObject private var store: LibraryStore
     @EnvironmentObject private var player: AudioPlayer
-    @EnvironmentObject private var telegram: TelegramService
     @EnvironmentObject private var app: AppState
     @State private var showMostPlayedSheet = false
 
@@ -65,7 +64,6 @@ struct HomeView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .refreshable { await telegram.syncAll() }
             .sheet(isPresented: $showMostPlayedSheet) {
                 MostPlayedPlaylistSheet().withAppEnvironment()
             }
@@ -74,8 +72,7 @@ struct HomeView: View {
     }
 
     private var heroTiles: some View {
-        let downloaded = store.downloadedSongs
-        return HStack(spacing: 12) {
+        HStack(spacing: 12) {
             HeroTile(
                 title: "Mezcla",
                 subtitle: "\(songCountText(store.library.count)) en aleatorio",
@@ -85,16 +82,12 @@ struct HomeView: View {
                 player.play(songs: store.library, shuffled: true)
             }
             HeroTile(
-                title: "Sin conexión",
-                subtitle: downloaded.isEmpty ? "Descarga tus canciones" : "\(songCountText(downloaded.count)) descargadas",
-                icon: "arrow.down.circle.fill",
+                title: "Agregar música",
+                subtitle: "Archivos, enlace o app Música",
+                icon: "plus.circle.fill",
                 colors: [Color(red: 0.36, green: 0.42, blue: 0.98), Color(red: 0.20, green: 0.12, blue: 0.55)]
             ) {
-                if downloaded.isEmpty {
-                    app.tab = .library
-                } else {
-                    player.play(songs: downloaded, shuffled: true)
-                }
+                app.openSettings(.addMusic)
             }
         }
     }
@@ -318,7 +311,6 @@ struct SongShelf: View {
 
 struct WelcomeCard: View {
     @EnvironmentObject private var app: AppState
-    @EnvironmentObject private var telegram: TelegramService
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -328,18 +320,18 @@ struct WelcomeCard: View {
                     .font(.system(size: 34, weight: .bold))
                     .foregroundStyle(Color.white)
             }
-            Text("Tu música de Telegram, en un reproductor de verdad")
+            Text("Tu música, guardada en tu iPhone")
                 .font(.title2.bold())
                 .foregroundStyle(Color.white)
             VStack(alignment: .leading, spacing: 10) {
-                step(1, "Conecta tu cuenta de Telegram en Configuración.")
-                step(2, "Elige el chat o canal donde guardas tus canciones.")
-                step(3, "Escucha, crea playlists y descarga para oír sin internet.")
+                step(1, "Toca «Agregar música».")
+                step(2, "Elige archivos, pega un enlace directo o usa la app Música.")
+                step(3, "Escucha sin internet y crea tus playlists.")
             }
             Button {
-                app.openSettings(.telegram)
+                app.openSettings(.addMusic)
             } label: {
-                Text(telegram.isReady ? "Elegir mi chat de música" : "Conectar Telegram")
+                Text("Agregar música")
                     .font(.headline)
                     .foregroundStyle(Theme.accent)
                     .frame(maxWidth: .infinity)

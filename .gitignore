@@ -1,0 +1,7 @@
+build/
+Payload/
+*.ipa
+*.xcodeproj
+Support/Info.plist
+build.log
+altstore-source.json

@@ -10,10 +10,6 @@ struct RootView: View {
                 .tabItem { Label("Inicio", systemImage: "house.fill") }
                 .tag(AppState.Tab.home)
 
-            DiscoverView()
-                .tabItem { Label("Descubrir", systemImage: "sparkles") }
-                .tag(AppState.Tab.discover)
-
             LibraryView()
                 .tabItem { Label("Biblioteca", systemImage: "music.note.square.stack.fill") }
                 .tag(AppState.Tab.library)

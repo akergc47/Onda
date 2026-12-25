@@ -71,12 +71,6 @@ struct ArtworkView: View {
         guard loadedId == song.id else { return }
         image = best.image
         isMini = best.isMini
-        if best.image == nil || best.isMini {
-            if let fetched = await TelegramService.shared.fetchCover(for: song), loadedId == song.id {
-                image = fetched
-                isMini = false
-            }
-        }
         // Si la portada falta o es muy chica, se busca una buena (640 px, ligera) y se cambia sola.
         if let better = await CoverService.shared.improve(song), loadedId == song.id {
             withAnimation(.easeOut(duration: 0.25)) {
@@ -144,11 +138,6 @@ struct SongRow: View {
                             .font(.caption2)
                             .foregroundStyle(Theme.accent)
                     }
-                    if song.isDownloaded {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .font(.caption2)
-                            .foregroundStyle(Color.secondary)
-                    }
                     Text(song.artist)
                         .font(compact ? .caption : .subheadline)
                         .foregroundStyle(Color.secondary)
@@ -156,9 +145,6 @@ struct SongRow: View {
                 }
             }
             Spacer(minLength: 6)
-            if let progress = store.downloadProgress[song.id] {
-                DownloadRing(progress: progress)
-            }
             if selected == nil {
                 Menu {
                     SongMenuItems(song: song)
@@ -212,49 +198,11 @@ struct SongMenuItems: View {
             Label("Agregar a una playlist…", systemImage: "text.badge.plus")
         }
         Divider()
-        if song.isDownloaded {
-            Button(role: .destructive) {
-                store.removeDownload(song.id)
-            } label: {
-                Label("Eliminar descarga", systemImage: "trash")
-            }
-        } else if store.isDownloading(song.id) {
-            Button {} label: {
-                Label("Descargando…", systemImage: "arrow.down.circle.dotted")
-            }
-            .disabled(true)
-        } else {
-            Button {
-                store.download(song)
-            } label: {
-                Label("Descargar", systemImage: "arrow.down.circle")
-            }
-        }
-        Divider()
         Button(role: .destructive) {
             store.removeSong(song.id)
         } label: {
-            Label("Quitar de la biblioteca", systemImage: "minus.circle")
+            Label("Borrar del iPhone", systemImage: "trash")
         }
-    }
-}
-
-struct DownloadRing: View {
-    let progress: Double
-
-    var body: some View {
-        ZStack {
-            Circle().stroke(Color.secondary.opacity(0.25), lineWidth: 2.5)
-            Circle()
-                .trim(from: 0, to: max(0.03, progress))
-                .stroke(Theme.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            RoundedRectangle(cornerRadius: 1.5)
-                .fill(Theme.accent)
-                .frame(width: 6, height: 6)
-        }
-        .frame(width: 20, height: 20)
-        .animation(.linear(duration: 0.2), value: progress)
     }
 }
 
@@ -568,12 +516,11 @@ struct AvatarView: View {
     }
 }
 
-/// Tu foto de perfil (nítida): la de Telegram o la que subiste.
+/// Tu foto de perfil (nítida): la que subiste.
 struct ProfileAvatar: View {
     var size: CGFloat = 34
 
     @ObservedObject private var profile = ProfileStore.shared
-    @EnvironmentObject private var telegram: TelegramService
 
     var body: some View {
         Group {
@@ -582,47 +529,12 @@ struct ProfileAvatar: View {
                     .resizable()
                     .scaledToFill()
             } else {
-                AvatarView(mini: nil, name: telegram.userName.isEmpty ? "Onda" : telegram.userName, size: size)
+                AvatarView(mini: nil, name: "Onda", size: size)
             }
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
         .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
-    }
-}
-
-/// Foto real de un chat de Telegram.
-struct ChatAvatar: View {
-    let chatId: Int64
-    let title: String
-    var photoFileId: Int? = nil
-    var miniThumb: String? = nil
-    var isSavedMessages = false
-    var size: CGFloat = 44
-
-    @State private var image: UIImage? = nil
-
-    var body: some View {
-        Group {
-            if isSavedMessages {
-                ZStack {
-                    LinearGradient(colors: [Color(red: 0.33, green: 0.65, blue: 0.98), Color(red: 0.16, green: 0.42, blue: 0.86)], startPoint: .top, endPoint: .bottom)
-                    Image(systemName: "bookmark.fill")
-                        .font(.system(size: size * 0.42, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                }
-            } else if let image {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else {
-                AvatarView(mini: miniThumb, name: title, size: size)
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(Circle())
-        .task(id: chatId) {
-            guard !isSavedMessages else { return }
-            image = await TelegramService.shared.chatPhoto(chatId: chatId, fileId: photoFileId)
-        }
     }
 }
 

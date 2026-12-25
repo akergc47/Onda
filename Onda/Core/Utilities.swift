@@ -68,13 +68,19 @@ enum Paths {
         return Paths.ensure(base.appendingPathComponent("Lyrics", isDirectory: true))
     }()
 
-    static var profileTelegramFile: URL { support.appendingPathComponent("profile-telegram.jpg") }
     static var profileCustomFile: URL { support.appendingPathComponent("profile-custom.jpg") }
-    static var youtubeCacheFile: URL { caches.appendingPathComponent("youtube-recommendations.json") }
 
-    static var tdlibDatabase: URL { ensure(support.appendingPathComponent("tdlib-db", isDirectory: true)) }
-
-    static var tdlibFiles: URL { ensure(caches.appendingPathComponent("tdlib-files", isDirectory: true)) }
+    /// Borra lo que dejó la conexión a Telegram de versiones anteriores.
+    static func removeLegacyData() {
+        let old = [
+            support.appendingPathComponent("tdlib-db"),
+            caches.appendingPathComponent("tdlib-files"),
+            caches.appendingPathComponent("youtube-recommendations.json"),
+        ]
+        Task.detached(priority: .utility) {
+            for url in old { try? FileManager.default.removeItem(at: url) }
+        }
+    }
 
     @discardableResult
     static func ensure(_ url: URL) -> URL {
@@ -183,67 +189,29 @@ enum ColorExtractor {
     }
 }
 
-// MARK: - Ayudas para el JSON de TDLib
-
-typealias TDObject = [String: Any]
-
-func tdInt64(_ value: Any?) -> Int64 {
-    if let n = value as? NSNumber { return n.int64Value }
-    if let s = value as? String, let i = Int64(s) { return i }
-    return 0
-}
-
-extension Dictionary where Key == String, Value == Any {
-    var tdType: String { (self["@type"] as? String) ?? "" }
-    func obj(_ key: String) -> TDObject? { self[key] as? TDObject }
-    func str(_ key: String) -> String { (self[key] as? String) ?? "" }
-    func i64(_ key: String) -> Int64 { tdInt64(self[key]) }
-    func int(_ key: String) -> Int { Int(truncatingIfNeeded: tdInt64(self[key])) }
-    func bool(_ key: String) -> Bool {
-        if let b = self[key] as? Bool { return b }
-        return (self[key] as? NSNumber)?.boolValue ?? false
-    }
-}
-
 // MARK: - Preferencias guardadas
 
 enum Pref {
-    static let autoSync = "settings.autoSync"
-    static let saveOnPlay = "settings.saveOnPlay"
     static let hideDuplicates = "library.hideDuplicates"
     static let showLyrics = "lyrics.show"
     static let lyricsWithDownloads = "lyrics.withDownloads"
-    static let favoritesAutoDownload = "favorites.autoDownload"
     static let compact = "ui.compact"
     static let textSize = "ui.textSize"
     static let theme = "ui.theme"
     static let recentColumns = "ui.recentColumns"
-    static let ytLayout = "yt.layout"
-    static let ytApiKey = "yt.apiKey"
-    static let ytRegion = "yt.region"
-    static let profileUseCustom = "profile.useCustom"
-    static let profileTelegramUnique = "profile.telegramUnique"
     static let songsSort = "songs.sort"
-    static let defaultChat = "library.defaultChat"
     static let coversAuto = "covers.auto"
-    static let syncEnabled = "sync.enabled"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
-            autoSync: true,
-            saveOnPlay: false,
             hideDuplicates: true,
             showLyrics: true,
             lyricsWithDownloads: true,
-            favoritesAutoDownload: true,
             compact: false,
             textSize: 3,
             theme: 0,
             recentColumns: 2,
-            ytLayout: "grid",
-            ytRegion: "MX",
             coversAuto: true,
-            syncEnabled: true,
         ])
     }
 }
@@ -310,17 +278,7 @@ extension UIImage {
     }
 }
 
-extension String {
-    /// Quita entidades HTML comunes (títulos de YouTube).
-    var htmlDecoded: String {
-        var text = self
-        let map = ["&amp;": "&", "&quot;": "\"", "&#39;": "'", "&#039;": "'", "&lt;": "<", "&gt;": ">", "&apos;": "'"]
-        for (entity, value) in map { text = text.replacingOccurrences(of: entity, with: value) }
-        return text
-    }
-}
-
-// MARK: - Huella de contenido (igual en iPhone y Windows/Android)
+// MARK: - Huella de contenido 
 
 /// Identificador corto de unos bytes: tamaño + dos FNV-1a de 32 bits. Sirve para saber si una imagen cambió.
 func ondaHash(_ data: Data) -> String {

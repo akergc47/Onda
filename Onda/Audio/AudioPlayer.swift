@@ -209,8 +209,7 @@ final class AudioPlayer: ObservableObject {
     /// Reproduce una lista empezando por la posición indicada.
     func play(songs input: [Song], startAt start: Int = 0, shuffled: Bool = false) {
         guard !input.isEmpty else { return }
-        PreviewPlayer.shared.stop()
-        // Nunca repite la misma canción aunque esté en varios chats.
+        // Nunca repite la misma canción aunque esté repetida.
         let startId = input.indices.contains(start) ? input[start].id : input[0].id
         var list = input
         if UserDefaults.standard.bool(forKey: Pref.hideDuplicates) {
@@ -247,6 +246,7 @@ final class AudioPlayer: ObservableObject {
     }
 
     func togglePlay() {
+        SystemMusic.stop()
         if isPlaying {
             pause()
         } else {
@@ -256,7 +256,6 @@ final class AudioPlayer: ObservableObject {
 
     func play() {
         guard current != nil else { return }
-        PreviewPlayer.shared.stop()
         guard file != nil else {
             if !isLoading { loadCurrent(autoplay: true) }
             return
@@ -457,12 +456,9 @@ final class AudioPlayer: ObservableObject {
     }
 
     private func resolveURL(for song: Song) async throws -> URL {
+        SystemMusic.stop()
         if let local = LibraryStore.shared.localURL(for: song.id) { return local }
-        let url = try await TelegramService.shared.fetchAudioFile(for: song)
-        if UserDefaults.standard.bool(forKey: "settings.saveOnPlay") {
-            try? LibraryStore.shared.saveOffline(songId: song.id, from: url)
-        }
-        return url
+        throw NSError(domain: "Onda", code: 2, userInfo: [NSLocalizedDescriptionKey: "El archivo ya no está en el iPhone."])
     }
 
     private func open(_ url: URL) throws {
@@ -664,47 +660,6 @@ final class AudioPlayer: ObservableObject {
         eqEnabled = savedEnabled
         eqPresetId = savedPreset
         isRestoringEQ = false
-    }
-
-    // MARK: - Ecualizador compartido entre tus dispositivos
-
-    private static func r2(_ value: Float) -> Double { (Double(value) * 100).rounded() / 100 }
-
-    /// Lo que se manda a tus otros dispositivos (mismo formato que Windows/Android).
-    var eqSyncValue: [String: Any] {
-        [
-            "on": eqEnabled,
-            "g": eqGains.map { Self.r2($0) },
-            "pre": Self.r2(preamp),
-            "p": eqPresetId ?? "",
-            "c": customPresets.map { ["id": $0.id, "name": $0.name, "g": $0.gains.map { Self.r2($0) }] as [String: Any] },
-        ]
-    }
-
-    func applySyncedEQ(_ value: [String: Any]) {
-        func numbers(_ raw: Any?) -> [Float] {
-            (raw as? [Any] ?? []).compactMap { item -> Float? in
-                if let number = item as? NSNumber { return number.floatValue }
-                return nil
-            }
-        }
-        isRestoringEQ = true
-        let gains = numbers(value["g"])
-        if gains.count == EQSettings.frequencies.count { eqGains = gains }
-        if let on = value["on"] as? Bool { eqEnabled = on }
-        if let pre = value["pre"] as? NSNumber { preamp = pre.floatValue }
-        if let preset = value["p"] as? String { eqPresetId = preset.isEmpty ? nil : preset }
-        if let custom = value["c"] as? [Any] {
-            customPresets = custom.compactMap { item -> EQPreset? in
-                guard let dict = item as? [String: Any], let id = dict["id"] as? String, !id.isEmpty else { return nil }
-                let presetGains = numbers(dict["g"])
-                guard presetGains.count == EQSettings.frequencies.count else { return nil }
-                return EQPreset(id: id, name: dict["name"] as? String ?? "Preset", gains: presetGains, isCustom: true)
-            }
-        }
-        isRestoringEQ = false
-        applyEQ()
-        persistEQ()
     }
 
     private func persistEQ() {

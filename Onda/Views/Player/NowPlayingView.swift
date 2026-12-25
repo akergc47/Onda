@@ -118,13 +118,6 @@ struct NowPlayingView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
-            if song.isDownloaded {
-                Image(systemName: "arrow.down.circle.fill")
-                    .font(.body)
-                    .foregroundStyle(Color.white.opacity(0.55))
-            } else if let progress = store.downloadProgress[song.id] {
-                DownloadRing(progress: progress)
-            }
             favoriteButton(song)
             songMenu(song)
         }
@@ -295,10 +288,7 @@ struct NowPlayingView: View {
     private func refreshBackground() async {
         guard let song = player.current else { return }
         let best = await ArtworkCache.shared.bestImage(for: song)
-        var image = best.image
-        if image == nil || best.isMini {
-            if let fetched = await TelegramService.shared.fetchCover(for: song) { image = fetched }
-        }
+        let image = best.image
         guard let source = image else {
             let colors = Theme.palette(for: song.artist)
             withAnimation(.easeInOut(duration: 0.6)) {

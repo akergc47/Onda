@@ -1,0 +1,49 @@
+name: Comprobar
+
+on:
+  push:
+    branches-ignore: [main, master]
+
+jobs:
+  build:
+    name: Compilar Onda.ipa
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    env:
+      BUILD: ${{ github.run_number }}
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Elegir el Xcode más nuevo (estable)
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -n 1)
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+
+      - name: Instalar XcodeGen
+        run: brew install xcodegen
+
+      - name: Generar el proyecto de Xcode
+        run: xcodegen generate
+
+      - name: Compilar (sin firmar)
+        run: |
+          VERSION="2.0.$BUILD"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          xcodebuild \
+            -project Onda.xcodeproj \
+            -scheme Onda \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build > build.log 2>&1 || true
+          grep -E "error:|BUILD (SUCCEEDED|FAILED)" build.log | sort -u | head -n 60 || true
+          grep -E "error:" build.log | sort -u | head -n 30 | while read -r line; do echo "::error::$line"; done
+          grep -q "BUILD SUCCEEDED" build.log

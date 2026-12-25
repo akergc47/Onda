@@ -3,7 +3,6 @@ import PhotosUI
 
 struct LibraryView: View {
     @EnvironmentObject private var store: LibraryStore
-    @EnvironmentObject private var telegram: TelegramService
     @EnvironmentObject private var player: AudioPlayer
     @EnvironmentObject private var app: AppState
     @Environment(\.compactUI) private var compact
@@ -25,17 +24,16 @@ struct LibraryView: View {
                     NavigationLink { SongsListView(title: "Canciones") } label: { LibraryRowLabel(icon: "music.note", title: "Canciones", count: store.library.count) }
                     NavigationLink { SongsListView(title: "Favoritas", initialFilter: .favorites) } label: { LibraryRowLabel(icon: "heart", title: "Favoritas", count: store.favorites.count) }
                     NavigationLink { GenresView() } label: { LibraryRowLabel(icon: "guitars", title: "Géneros") }
-                    NavigationLink { DownloadsView() } label: { LibraryRowLabel(icon: "arrow.down.circle", title: "Descargas") }
-                    NavigationLink { SourcesView() } label: { LibraryRowLabel(icon: "paperplane", title: "Chats de Telegram") }
+                    NavigationLink { AddMusicView() } label: { LibraryRowLabel(icon: "plus.circle", title: "Agregar música") }
                 }
 
                 if recent.isEmpty {
                     EmptyStateView(
                         icon: "music.note.house",
                         title: "Tu biblioteca está vacía",
-                        message: "Conecta tu Telegram y elige el chat donde guardas tus canciones.",
-                        buttonTitle: "Conectar Telegram",
-                        action: { app.openSettings(.telegram) }
+                        message: "Agrega canciones desde Archivos, un enlace directo o la app Música.",
+                        buttonTitle: "Agregar música",
+                        action: { app.openSettings(.addMusic) }
                     )
                     .listRowSeparator(.hidden)
                     .padding(.top, 20)
@@ -120,18 +118,6 @@ struct LibraryView: View {
                                 Text("3 columnas").tag(3)
                                 Text("4 columnas").tag(4)
                             }
-                            Divider()
-                            Button {
-                                Task { await telegram.syncAll() }
-                            } label: {
-                                Label("Sincronizar con Telegram", systemImage: "arrow.triangle.2.circlepath")
-                            }
-                            .disabled(!telegram.isReady)
-                            Button {
-                                store.downloadAll()
-                            } label: {
-                                Label("Descargar toda la biblioteca", systemImage: "arrow.down.circle")
-                            }
                         } label: {
                             Image(systemName: "ellipsis")
                         }
@@ -151,9 +137,6 @@ struct LibraryView: View {
             }
             .sheet(isPresented: $showNewPlaylist) {
                 NewPlaylistSheet().withAppEnvironment()
-            }
-            .refreshable {
-                await telegram.syncAll()
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -335,10 +318,6 @@ struct PlaylistsView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if selecting {
                 ActionBar {
-                    ActionBarButton(title: "Descargar", icon: "arrow.down.circle") {
-                        store.download(selectedSongs)
-                        finish()
-                    }
                     ActionBarButton(title: "Unir", icon: "arrow.triangle.merge") {
                         mergeIds = selectedSongs.map(\.id)
                         showMerge = true
@@ -547,11 +526,6 @@ struct PlaylistDetailView: View {
                     }
                     Menu {
                         Button {
-                            store.download(songs)
-                        } label: {
-                            Label("Descargar todo", systemImage: "arrow.down.circle")
-                        }
-                        Button {
                             withAnimation { selecting = true }
                         } label: {
                             Label("Seleccionar canciones", systemImage: "checkmark.circle")
@@ -593,9 +567,6 @@ struct PlaylistDetailView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if selecting {
                 ActionBar {
-                    ActionBarButton(title: "Descargar", icon: "arrow.down.circle") {
-                        store.download(songs.filter { selection.contains($0.id) })
-                    }
                     ActionBarButton(title: "Me gusta", icon: "heart") {
                         store.setFavorite(Array(selection), true)
                     }

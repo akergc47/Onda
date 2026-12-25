@@ -2,7 +2,7 @@ import Foundation
 import ImageIO
 import UIKit
 
-/// Imágenes de internet (Descubrir, YouTube, playlists) guardadas en el iPhone para no volver a bajarlas.
+/// Imágenes de internet (portadas) guardadas en el iPhone para no volver a bajarlas.
 final class RemoteImageCache: @unchecked Sendable {
     static let shared = RemoteImageCache()
 
@@ -164,9 +164,6 @@ final class CoverService: ObservableObject {
                         self.bulkNext += 1
                         if await self.improve(song, force: true) != nil {
                             self.bulkFound += 1
-                        } else if !song.hasCover, song.thumbFileId != nil, TelegramService.shared.isReady,
-                                  await TelegramService.shared.fetchCover(for: song) != nil {
-                            self.bulkFound += 1
                         }
                         self.bulkDone += 1
                     }
@@ -240,7 +237,7 @@ final class CoverService: ObservableObject {
             }
         }
         var components = URLComponents(string: "https://itunes.apple.com/search")
-        let region = (UserDefaults.standard.string(forKey: Pref.ytRegion) ?? "MX").lowercased()
+        let region = (Locale.current.region?.identifier ?? "MX").lowercased()
         components?.queryItems = [
             URLQueryItem(name: "term", value: "\(artist) \(title)"),
             URLQueryItem(name: "entity", value: "song"),
@@ -259,15 +256,35 @@ final class CoverService: ObservableObject {
     }
 
     private func deezerSearch(_ query: String) async -> [DZTrack] {
+        var components = URLComponents(string: "https://api.deezer.com/search")
+        components?.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: "6")]
+        guard let url = components?.url else { return [] }
         for _ in 0..<2 {
-            do {
-                return try await DiscoverService.deezerList(path: "/search", items: [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: "6")])
-            } catch {
-                guard error.localizedDescription.contains("Demasiadas") else { return [] }
-                pausedUntil = Date().addingTimeInterval(6)
-                try? await Task.sleep(nanoseconds: 6_000_000_000)
-            }
+            guard let result = try? await URLSession.shared.data(from: url),
+                  let reply = try? JSONDecoder().decode(DZReply.self, from: result.0) else { return [] }
+            guard reply.error?.code == 4 else { return reply.data ?? [] }
+            // Demasiadas búsquedas seguidas: espera y vuelve a intentar.
+            pausedUntil = Date().addingTimeInterval(6)
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
         }
         return []
     }
+}
+
+private struct DZReply: Decodable {
+    struct Failure: Decodable { let code: Int? }
+    let data: [DZTrack]?
+    let error: Failure?
+}
+
+private struct DZTrack: Decodable {
+    struct Artist: Decodable { let name: String }
+    struct Album: Decodable {
+        let cover_medium: String?
+        let cover_big: String?
+    }
+    let title: String
+    let title_short: String?
+    let artist: Artist?
+    let album: Album?
 }

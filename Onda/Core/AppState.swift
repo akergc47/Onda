@@ -3,16 +3,12 @@ import UIKit
 
 /// Pantallas dentro de la pestaña Configuración.
 enum SettingsRoute: Hashable {
-    case telegram
+    case addMusic
     case equalizer
     case lyrics
     case storage
-    case downloads
     case duplicates
-    case removed
-    case youtube
     case appearance
-    case sync
     case covers
 }
 
@@ -28,7 +24,7 @@ final class AppState: ObservableObject {
     static let shared = AppState()
 
     enum Tab: Hashable {
-        case home, discover, library, search, settings
+        case home, library, search, settings
     }
 
     struct Toast: Identifiable, Equatable {
@@ -117,14 +113,7 @@ final class ArtworkCache: @unchecked Sendable {
         memory.setObject(light, forKey: id as NSString)
     }
 
-    /// Guarda los bytes tal cual (imágenes que llegan de tus otros dispositivos).
-    func storeData(_ data: Data, for id: String) {
-        Paths.ensure(Paths.coversDir)
-        try? data.write(to: fileURL(id), options: .atomic)
-        if let image = UIImage(data: data) { memory.setObject(image, forKey: id as NSString) }
-    }
-
-    /// Ruta del archivo de una portada (para la sincronización).
+    /// Ruta del archivo de una portada .
     func diskURL(_ id: String) -> URL { fileURL(id) }
 
     func hasFile(_ id: String) -> Bool { FileManager.default.fileExists(atPath: fileURL(id).path) }
@@ -139,7 +128,7 @@ final class ArtworkCache: @unchecked Sendable {
         try? FileManager.default.removeItem(at: fileURL(id))
     }
 
-    /// Miniatura borrosa (~40 px) que viene incluida en el mensaje de Telegram.
+    /// Miniatura borrosa (~40 px) de bibliotecas antiguas.
     func mini(for song: Song) -> UIImage? {
         guard let base64 = song.miniThumb else { return nil }
         let key = song.id as NSString
