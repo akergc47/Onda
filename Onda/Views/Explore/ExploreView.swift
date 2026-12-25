@@ -56,7 +56,7 @@ struct ExploreView: View {
         let term = query.trimmed
         songs = []; albums = []; artists = []; loading = false
         message = term.isEmpty
-            ? (scope == .free ? "Discos con licencia libre: se escuchan completos y se pueden descargar." : "Con suscripción a Apple Music se escuchan completas; sin ella, 30 segundos.")
+            ? (scope == .free ? "Discos con licencia libre: se escuchan completos y se pueden descargar." : "Las canciones se escuchan completas con YouTube. Para sin internet, usa «Libre» o tus archivos.")
             : nil
         guard !term.isEmpty else { return }
         // Espera a que termines de escribir para no gastar búsquedas.
@@ -94,7 +94,7 @@ struct Thumb: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .task(id: url) {
-            let small = url?.replacingOccurrences(of: "600x600bb", with: "200x200bb")
+            let small = url?.replacingOccurrences(of: "600x600bb", with: "200x200bb").replacingOccurrences(of: "500x500", with: "250x250")
             guard let small, let address = URL(string: small) else { image = nil; return }
             image = await RemoteImageCache.shared.image(for: address)
         }
@@ -193,7 +193,7 @@ struct AlbumPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             do {
-                songs = try await Catalog.tracks(ofAlbum: album.id)
+                songs = try await Catalog.tracks(of: album)
                 message = songs.isEmpty ? "Sin canciones." : nil
             } catch { message = error.localizedDescription }
         }
@@ -220,8 +220,8 @@ struct ArtistPage: View {
         .navigationTitle(artist.name)
         .task {
             do {
-                albums = try await Catalog.albums(ofArtist: artist.id)
-                songs = try await Catalog.topSongs(ofArtist: artist.id)
+                albums = try await Catalog.albums(of: artist)
+                songs = try await Catalog.topSongs(of: artist)
                 message = nil
             } catch { message = error.localizedDescription }
         }

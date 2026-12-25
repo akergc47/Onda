@@ -21,11 +21,6 @@ struct AddMusicView: View {
                     SettingsLabel(title: "Desde Archivos", icon: "folder.fill", color: Color.blue)
                 }
                 NavigationLink {
-                    AppleMusicView()
-                } label: {
-                    SettingsLabel(title: "Desde la app Música", icon: "music.note", color: Theme.accent)
-                }
-                NavigationLink {
                     SpotifyView()
                 } label: {
                     SettingsLabel(title: "Desde Spotify", icon: "dot.radiowaves.left.and.right", color: Color.green)
@@ -54,7 +49,7 @@ struct AddMusicView: View {
             } header: {
                 Text("Enlace directo a un archivo de audio")
             } footer: {
-                Text("Para archivos tuyos o de descarga libre, por ejemplo en tu servidor o nube. No funciona con páginas de YouTube, Spotify ni Apple Music.")
+                Text("Para archivos tuyos o de descarga libre, por ejemplo en tu servidor o nube. No funciona con páginas de YouTube ni Spotify.")
             }
 
             Section {

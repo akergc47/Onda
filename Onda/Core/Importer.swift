@@ -1,6 +1,5 @@
 import AVFoundation
 import Foundation
-import MediaPlayer
 
 /// Calidad con la que se guardan las canciones pesadas.
 enum ImportQuality: Int, CaseIterable, Identifiable {
@@ -33,7 +32,7 @@ struct ImportError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// Trae música a Onda (Archivos, enlace directo o la app Música) y la guarda en el iPhone.
+/// Trae música a Onda (Archivos o enlace directo) y la guarda en el iPhone.
 @MainActor
 final class Importer: ObservableObject {
     static let shared = Importer()
@@ -47,7 +46,6 @@ final class Importer: ObservableObject {
     private enum Job {
         case file(URL, move: Bool)
         case link(URL)
-        case music(MPMediaItem)
         case online(Song)
     }
 
@@ -94,11 +92,6 @@ final class Importer: ObservableObject {
     func downloadOnline(_ song: Song) {
         AppState.shared.showToast("Descargando «\(song.title)»…")
         start([.online(song)], emptyMessage: "")
-    }
-
-    func importFromMusic(_ items: [MPMediaItem]) {
-        let copyable = items.filter { $0.assetURL != nil && !$0.hasProtectedAsset }
-        start(copyable.map { .music($0) }, emptyMessage: "No hay canciones que se puedan copiar")
     }
 
     /// Archivos que copiaste a la carpeta de Onda (desde la computadora o la app Archivos).
@@ -222,24 +215,6 @@ final class Importer: ObservableObject {
             }
             return try await store(local, name: "\(Paths.sanitizeFileName("\(song.artist) - \(song.title)")).\(ext)",
                                    origin: "Música libre", move: false, tags: tags, key: key)
-        case .music(let item):
-            let title = item.title ?? "Audio sin título"
-            current = title
-            guard let asset = item.assetURL else { throw ImportError(message: "Está protegida o solo en la nube.") }
-            let key = "musica-\(item.persistentID)"
-            if LibraryStore.shared.hasImport(key) { return false }
-            let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".m4a")
-            defer { try? FileManager.default.removeItem(at: temp) }
-            try await Self.exportM4A(asset, to: temp)
-            var tags = AudioTags()
-            tags.title = item.title
-            tags.artist = item.artist
-            tags.album = item.albumTitle
-            tags.genre = item.genre
-            tags.duration = item.playbackDuration
-            tags.artwork = item.artwork?.image(at: CGSize(width: 640, height: 640))?.jpegData(compressionQuality: 0.8)
-            let name = "\(Paths.sanitizeFileName(title)).m4a"
-            return try await store(temp, name: name, origin: "App Música", move: false, tags: tags, key: key)
         }
     }
 

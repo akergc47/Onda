@@ -83,7 +83,7 @@ struct HomeView: View {
             }
             HeroTile(
                 title: "Agregar música",
-                subtitle: "Archivos, enlace o app Música",
+                subtitle: "Archivos, enlace o Spotify",
                 icon: "plus.circle.fill",
                 colors: [Color(red: 0.36, green: 0.42, blue: 0.98), Color(red: 0.20, green: 0.12, blue: 0.55)]
             ) {
@@ -325,7 +325,7 @@ struct WelcomeCard: View {
                 .foregroundStyle(Color.white)
             VStack(alignment: .leading, spacing: 10) {
                 step(1, "Toca «Agregar música».")
-                step(2, "Elige archivos, pega un enlace directo o usa la app Música.")
+                step(2, "Elige archivos, pega un enlace directo o busca en Explorar.")
                 step(3, "Escucha sin internet y crea tus playlists.")
             }
             Button {

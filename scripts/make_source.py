@@ -29,7 +29,6 @@ source = {
         "appPermissions": {
             "entitlements": [],
             "privacy": {
-                "NSAppleMusicUsageDescription": "Muestra las canciones de tu app Música.",
                 "NSLocalNetworkUsageDescription": "Descarga canciones de tu servidor en casa.",
             },
         },

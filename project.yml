@@ -24,7 +24,6 @@ targets:
         UIBackgroundModes: [audio]
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
-        NSAppleMusicUsageDescription: Onda muestra las canciones de tu app Música para escucharlas o copiarlas.
         NSLocalNetworkUsageDescription: Onda descarga canciones de tu propio servidor en la red de tu casa.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
@@ -35,7 +34,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.onda.musica
         PRODUCT_NAME: Onda
-        MARKETING_VERSION: "2.1"
+        MARKETING_VERSION: "2.2"
         CURRENT_PROJECT_VERSION: "7"
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"

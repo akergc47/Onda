@@ -15,55 +15,44 @@ struct CatalogArtist: Identifiable, Hashable {
     let genre: String
 }
 
-/// Búsqueda por internet: catálogo de Apple (todo, para escuchar) e Internet Archive (música libre, para descargar).
+/// Búsqueda por internet: catálogo de Deezer (datos y portadas) e Internet Archive (música libre, para descargar).
 enum Catalog {
-    static var region: String { (Locale.current.region?.identifier ?? "MX").lowercased() }
-
     static func songs(_ term: String) async throws -> [Song] {
-        try await apple("search", ["term": term, "entity": "song", "limit": "40"]).compactMap(song)
+        try await deezer("search", ["q": term, "limit": "40"]).compactMap { song($0) }
     }
 
     static func albums(_ term: String) async throws -> [CatalogAlbum] {
-        try await apple("search", ["term": term, "entity": "album", "limit": "30"]).compactMap(album)
+        try await deezer("search/album", ["q": term, "limit": "30"]).compactMap { album($0) }
     }
 
     static func artists(_ term: String) async throws -> [CatalogArtist] {
-        try await apple("search", ["term": term, "entity": "musicArtist", "limit": "20"]).compactMap { item in
-            guard let id = item["artistId"] as? Int, let name = item["artistName"] as? String else { return nil }
-            return CatalogArtist(id: String(id), name: name, genre: item["primaryGenreName"] as? String ?? "")
+        try await deezer("search/artist", ["q": term, "limit": "20"]).compactMap { item in
+            guard let id = item["id"] as? Int, let name = item["name"] as? String else { return nil }
+            return CatalogArtist(id: String(id), name: name, genre: "Artista")
         }
     }
 
-    static func tracks(ofAlbum id: String) async throws -> [Song] {
-        if id.hasPrefix("ia:") { return try await freeTracks(String(id.dropFirst(3))) }
-        return try await apple("lookup", ["id": id, "entity": "song", "limit": "200"]).compactMap(song)
+    static func tracks(of album: CatalogAlbum) async throws -> [Song] {
+        if album.id.hasPrefix("ia:") { return try await freeTracks(String(album.id.dropFirst(3))) }
+        return try await deezer("album/\(album.id)/tracks", ["limit": "200"]).compactMap { song($0, album: album) }
     }
 
-    static func albums(ofArtist id: String) async throws -> [CatalogAlbum] {
-        try await apple("lookup", ["id": id, "entity": "album", "limit": "200"]).compactMap(album)
+    static func albums(of artist: CatalogArtist) async throws -> [CatalogAlbum] {
+        try await deezer("artist/\(artist.id)/albums", ["limit": "100"]).compactMap { album($0, artist: artist.name) }
     }
 
-    static func topSongs(ofArtist id: String) async throws -> [Song] {
-        try await apple("lookup", ["id": id, "entity": "song", "limit": "50"]).compactMap(song)
+    static func topSongs(of artist: CatalogArtist) async throws -> [Song] {
+        try await deezer("artist/\(artist.id)/top", ["limit": "50"]).compactMap { song($0) }
     }
 
-    /// Busca en el catálogo una canción que vino de Spotify o de un archivo.
-    static func match(_ wanted: Song) async -> Song? {
-        let artist = wanted.artistList.first ?? wanted.artist
-        guard let found = try? await songs("\(artist) \(wanted.title)") else { return nil }
-        let title = matchKey(wanted.title)
-        let name = matchKey(artist)
-        return found.first { candidate in
-            let a = matchKey(candidate.artist)
-            return matchKey(candidate.title) == title && (a.contains(name) || name.contains(a))
-        }
-    }
-
-    private static func apple(_ path: String, _ query: [String: String]) async throws -> [[String: Any]] {
-        var components = URLComponents(string: "https://itunes.apple.com/\(path)")!
-        components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) } + [URLQueryItem(name: "country", value: region)]
+    private static func deezer(_ path: String, _ query: [String: String]) async throws -> [[String: Any]] {
+        var components = URLComponents(string: "https://api.deezer.com/\(path)")!
+        components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
         let json = try await object(components.url!)
-        return json["results"] as? [[String: Any]] ?? []
+        if let error = json["error"] as? [String: Any] {
+            throw ImportError(message: error["code"] as? Int == 4 ? "Demasiadas búsquedas seguidas. Espera unos segundos." : "Deezer no pudo responder.")
+        }
+        return json["data"] as? [[String: Any]] ?? []
     }
 
     private static func object(_ url: URL) async throws -> [String: Any] {
@@ -71,32 +60,27 @@ enum Catalog {
         request.timeoutInterval = 20
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else {
-            throw ImportError(message: status == 403 || status == 429 ? "Demasiadas búsquedas seguidas. Espera un minuto." : "El servicio respondió con un error (\(status)).")
-        }
+        guard (200..<300).contains(status) else { throw ImportError(message: "El servicio respondió con un error (\(status)).") }
         return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     }
 
-    private static func song(_ item: [String: Any]) -> Song? {
-        guard item["wrapperType"] as? String == "track", item["kind"] as? String == "song",
-              let id = item["trackId"] as? Int, let title = item["trackName"] as? String else { return nil }
+    private static func song(_ item: [String: Any], album fallback: CatalogAlbum? = nil) -> Song? {
+        guard let id = item["id"] as? Int, let title = item["title"] as? String else { return nil }
+        let album = item["album"] as? [String: Any]
         var ref = RemoteRef()
-        ref.storeId = String(id)
-        ref.preview = item["previewUrl"] as? String
-        ref.artwork = (item["artworkUrl100"] as? String)?.replacingOccurrences(of: "100x100bb", with: "600x600bb")
-        var song = Song.online(id: "apple-\(id)", title: title, artist: item["artistName"] as? String ?? Song.unknownArtist,
-                               album: item["collectionName"] as? String,
-                               duration: Double(item["trackTimeMillis"] as? Int ?? 0) / 1000, origin: "Apple Music", remote: ref)
-        song.genre = item["primaryGenreName"] as? String
-        return song
+        ref.artwork = album?["cover_big"] as? String ?? fallback?.artwork
+        return Song.online(id: "deezer-\(id)", title: title,
+                           artist: (item["artist"] as? [String: Any])?["name"] as? String ?? fallback?.artist ?? Song.unknownArtist,
+                           album: album?["title"] as? String ?? fallback?.name,
+                           duration: Double(item["duration"] as? Int ?? 0), origin: "Deezer", remote: ref)
     }
 
-    private static func album(_ item: [String: Any]) -> CatalogAlbum? {
-        guard item["wrapperType"] as? String == "collection", let id = item["collectionId"] as? Int,
-              let name = item["collectionName"] as? String else { return nil }
-        return CatalogAlbum(id: String(id), name: name, artist: item["artistName"] as? String ?? "",
-                            artwork: (item["artworkUrl100"] as? String)?.replacingOccurrences(of: "100x100bb", with: "600x600bb"),
-                            year: String((item["releaseDate"] as? String ?? "").prefix(4)), tracks: item["trackCount"] as? Int ?? 0)
+    private static func album(_ item: [String: Any], artist: String? = nil) -> CatalogAlbum? {
+        guard let id = item["id"] as? Int, let name = item["title"] as? String else { return nil }
+        return CatalogAlbum(id: String(id), name: name,
+                            artist: (item["artist"] as? [String: Any])?["name"] as? String ?? artist ?? "",
+                            artwork: item["cover_big"] as? String,
+                            year: String((item["release_date"] as? String ?? "").prefix(4)), tracks: item["nb_tracks"] as? Int ?? 0)
     }
 
     // MARK: Música libre (sellos con licencia Creative Commons en Internet Archive)

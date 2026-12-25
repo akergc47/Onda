@@ -201,6 +201,7 @@ enum Pref {
     static let recentColumns = "ui.recentColumns"
     static let songsSort = "songs.sort"
     static let coversAuto = "covers.auto"
+    static let playlistMosaic = "playlist.mosaic"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -212,6 +213,7 @@ enum Pref {
             theme: 0,
             recentColumns: 2,
             coversAuto: true,
+            playlistMosaic: true,
         ])
     }
 }

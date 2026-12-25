@@ -74,6 +74,9 @@ struct SongsListView: View {
                     )
                     .listRowSeparator(.hidden)
                     .padding(.vertical, 4)
+                    if currentFilter == .favorites {
+                        OfflineBar(songs: songs).listRowSeparator(.hidden)
+                    }
                 }
 
                 if sections.isEmpty {

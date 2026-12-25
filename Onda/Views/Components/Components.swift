@@ -28,7 +28,8 @@ struct ArtworkView: View {
 
     @ViewBuilder
     private var content: some View {
-        if let image {
+        // Si ya está en memoria se pinta de inmediato, sin parpadeo.
+        if let image = image ?? song.flatMap({ ArtworkCache.shared.cached($0.id) }) {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFill()
@@ -71,6 +72,16 @@ struct ArtworkView: View {
         guard loadedId == song.id else { return }
         image = best.image
         isMini = best.isMini
+        // Canciones en línea: su portada se baja directo (caché en disco), sin esperar turno.
+        if !song.hasCover, let art = song.remote?.artwork {
+            let side = size ?? 200
+            var address = art
+            if side <= 80 { address = art.replacingOccurrences(of: "500x500", with: "250x250") }
+            if let url = URL(string: address), let online = await RemoteImageCache.shared.image(for: url), loadedId == song.id {
+                withAnimation(.easeOut(duration: 0.2)) { image = online; isMini = false }
+                return
+            }
+        }
         // Si la portada falta o es muy chica, se busca una buena (640 px, ligera) y se cambia sola.
         if let better = await CoverService.shared.improve(song), loadedId == song.id {
             withAnimation(.easeOut(duration: 0.25)) {
@@ -376,6 +387,7 @@ struct PlaylistCover: View {
     @EnvironmentObject private var store: LibraryStore
     @ObservedObject private var profile = ProfileStore.shared
     @State private var custom: UIImage? = nil
+    @AppStorage(Pref.playlistMosaic) private var useMosaic = true
 
     var body: some View {
         Rectangle()
@@ -403,6 +415,18 @@ struct PlaylistCover: View {
     private var content: some View {
         if let custom {
             Image(uiImage: custom).resizable().scaledToFill()
+        } else if useMosaic && !store.songs(in: playlist).isEmpty {
+            ZStack(alignment: .bottomTrailing) {
+                mosaic
+                if playlist.isFavorites || playlist.isMostPlayed {
+                    Image(systemName: playlist.isFavorites ? "heart.fill" : "flame.fill")
+                        .font(.system(size: (size ?? 200) * 0.11, weight: .bold))
+                        .foregroundStyle(Color.white)
+                        .padding((size ?? 200) * 0.05)
+                        .background(Theme.accent, in: Circle())
+                        .padding((size ?? 200) * 0.04)
+                }
+            }
         } else if playlist.isFavorites {
             SpecialCoverArt(icon: "heart.fill", title: "Favoritas", colors: [Color(red: 1.0, green: 0.35, blue: 0.48), Color(red: 0.62, green: 0.16, blue: 0.62)])
         } else if playlist.isMostPlayed {
@@ -426,7 +450,11 @@ struct PlaylistCover: View {
 
     @ViewBuilder
     private var mosaic: some View {
-        let songs = Array(store.songs(in: playlist).prefix(4))
+        // Primero canciones de álbumes distintos, para que no se repita la misma portada.
+        let all = store.songs(in: playlist)
+        var seen = Set<String>()
+        var songs = Array(all.filter { seen.insert("\($0.album ?? $0.id)|\($0.artist)").inserted }.prefix(4))
+        if songs.count < 4 { songs += all.filter { song in !songs.contains { $0.id == song.id } }.prefix(4 - songs.count) }
         if songs.count >= 4 {
             VStack(spacing: 0) {
                 HStack(spacing: 0) {

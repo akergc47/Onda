@@ -3,6 +3,7 @@ import PhotosUI
 
 /// Pestaña Configuración: perfil, música, reproducción, letras, biblioteca, apariencia y almacenamiento.
 struct SettingsView: View {
+    @AppStorage(Pref.playlistMosaic) private var mosaic = true
     @EnvironmentObject private var app: AppState
     @EnvironmentObject private var store: LibraryStore
     @EnvironmentObject private var player: AudioPlayer
@@ -68,7 +69,15 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("En línea") {
+                    NavigationLink {
+                        YouTubeSettingsView()
+                    } label: {
+                        SettingsLabel(title: "Reproducción en línea", icon: "play.rectangle.fill", color: Color.red)
+                    }
+                }
                 Section("Apariencia") {
+                    Toggle("Portadas de playlist con 4 canciones", isOn: $mosaic)
                     Toggle(isOn: $compact) {
                         SettingsLabel(title: "Modo compacto", icon: "rectangle.compress.vertical", color: Color.cyan)
                     }
@@ -103,7 +112,7 @@ struct SettingsView: View {
                         Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0").foregroundStyle(Color.secondary)
                     }
                 } footer: {
-                    Text("Letras de LRCLIB; portadas de Deezer y Apple.")
+                    Text("Letras de LRCLIB; portadas de Deezer.")
                 }
             }
             .listStyle(.insetGrouped)

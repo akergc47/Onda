@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 import UIKit
 
-/// Lo que se leyó de una biblioteca (app Música, Spotify o un archivo).
+/// Lo que se leyó de una biblioteca (Spotify o un archivo).
 struct ImportedLibrary {
     struct Group: Identifiable {
         let id = UUID()

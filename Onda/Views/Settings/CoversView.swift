@@ -22,7 +22,7 @@ struct CoversView: View {
                 }
                 .tint(Theme.accent)
             } footer: {
-                Text("Cuando una canción no tiene portada (o es muy chica), Onda busca la del álbum en Deezer o Apple Music. Se guardan a 640 px en JPEG: nítidas en el reproductor y de unos 50 KB cada una.")
+                Text("Cuando una canción no tiene portada (o es muy chica), Onda busca la del álbum en Deezer. Se guardan a 640 px: nítidas en el reproductor y de unos 50 KB cada una.")
             }
 
             Section("Toda tu biblioteca") {

@@ -31,7 +31,7 @@ struct LibraryView: View {
                     EmptyStateView(
                         icon: "music.note.house",
                         title: "Tu biblioteca está vacía",
-                        message: "Agrega canciones desde Archivos, un enlace directo o la app Música.",
+                        message: "Agrega canciones desde Archivos, un enlace directo o desde Explorar.",
                         buttonTitle: "Agregar música",
                         action: { app.openSettings(.addMusic) }
                     )
@@ -475,6 +475,7 @@ struct PlaylistDetailView: View {
                     onShuffle: { player.play(songs: songs, shuffled: true) }
                 )
                 .disabled(songs.isEmpty)
+                OfflineBar(songs: songs)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)

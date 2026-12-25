@@ -38,3 +38,9 @@ Cada cambio en `main` compila la app y publica una versión en Releases.
 - **Explorar**: busca canciones, álbumes y artistas. Con Apple Music suenan completas; sin suscripción, 30 s.
 - **Libre**: discos con licencia Creative Commons (Internet Archive) que sí se pueden descargar.
 - **Configuración › Agregar música**: lee tu biblioteca de la app Música o de Spotify (cuenta Premium con tu propio Client ID, o un CSV de Exportify).
+
+## 2.2
+
+- Las canciones en línea se escuchan completas en el reproductor oficial de YouTube (opcional: tu clave gratuita en Configuración › Reproducción en línea).
+- Ya no usa la biblioteca ni la suscripción de Apple Music.
+- Playlists: portada con 4 canciones y botón para descargar lo que tiene licencia libre.

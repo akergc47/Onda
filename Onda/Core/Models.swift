@@ -156,10 +156,7 @@ struct Song: Identifiable, Codable, Hashable {
 
 /// Datos para escuchar una canción en línea.
 struct RemoteRef: Codable, Hashable {
-    var storeId: String?         // catálogo de Apple Music
-    var persistentId: String?    // canción de la app Música del iPhone
     var url: String?             // audio libre (se puede descargar)
-    var preview: String?         // 30 segundos
     var artwork: String?
 }
 

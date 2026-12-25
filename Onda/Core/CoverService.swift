@@ -10,7 +10,8 @@ final class RemoteImageCache: @unchecked Sendable {
     private let directory: URL
 
     private init() {
-        memory.countLimit = 200
+        memory.countLimit = 400
+        memory.totalCostLimit = 60 * 1024 * 1024
         directory = Paths.caches.appendingPathComponent("imagenes", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
@@ -21,12 +22,37 @@ final class RemoteImageCache: @unchecked Sendable {
 
     func cached(_ url: URL) -> UIImage? { memory.object(forKey: url.absoluteString as NSString) }
 
+    private let flights = Flights()
+
+    private actor Flights {
+        private var running: [URL: Task<UIImage?, Never>] = [:]
+
+        func run(_ url: URL, _ work: @escaping @Sendable () async -> UIImage?) async -> UIImage? {
+            if let task = running[url] { return await task.value }
+            let task = Task { await work() }
+            running[url] = task
+            let image = await task.value
+            running[url] = nil
+            return image
+        }
+    }
+
+    private func remember(_ image: UIImage, _ url: URL) -> UIImage {
+        let ready = image.preparingForDisplay() ?? image
+        let cost = Int(ready.size.width * ready.size.height * ready.scale * ready.scale) * 4
+        memory.setObject(ready, forKey: url.absoluteString as NSString, cost: cost)
+        return ready
+    }
+
     func image(for url: URL) async -> UIImage? {
         if let hit = cached(url) { return hit }
+        return await flights.run(url) { await self.fetch(url) }
+    }
+
+    private func fetch(_ url: URL) async -> UIImage? {
         let file = fileURL(for: url)
         if let data = try? Data(contentsOf: file), let image = UIImage(data: data) {
-            memory.setObject(image, forKey: url.absoluteString as NSString)
-            return image
+            return remember(image, url)
         }
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
@@ -34,8 +60,7 @@ final class RemoteImageCache: @unchecked Sendable {
               (result.1 as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
               let image = UIImage(data: result.0) else { return nil }
         try? result.0.write(to: file, options: .atomic)
-        memory.setObject(image, forKey: url.absoluteString as NSString)
-        return image
+        return remember(image, url)
     }
 
     var size: Int64 { Paths.directorySize(directory) }
