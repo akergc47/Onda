@@ -84,6 +84,10 @@ final class AudioPlayer: ObservableObject {
     private var artworkImage: UIImage?
     private var isRestoringEQ = false
 
+    // En línea
+    private let remote = RemoteBackend()
+    private var appleRun: [String] = []
+
     private init() {
         engine.attach(node)
         engine.attach(eq)
@@ -97,6 +101,10 @@ final class AudioPlayer: ObservableObject {
         observeSystemEvents()
         configureRemoteCommands()
         engine.prepare()
+        remote.onEnd = { [weak self] in
+            guard let self, self.isPlaying else { return }
+            self.trackEnded()
+        }
     }
 
     // MARK: - Sesión de audio
@@ -246,7 +254,6 @@ final class AudioPlayer: ObservableObject {
     }
 
     func togglePlay() {
-        SystemMusic.stop()
         if isPlaying {
             pause()
         } else {
@@ -256,6 +263,15 @@ final class AudioPlayer: ObservableObject {
 
     func play() {
         guard current != nil else { return }
+        if remote.kind != .none {
+            guard !isPlaying else { return }
+            activateSession()
+            remote.play()
+            isPlaying = true
+            startTicker()
+            updateNowPlaying()
+            return
+        }
         guard file != nil else {
             if !isLoading { loadCurrent(autoplay: true) }
             return
@@ -279,6 +295,14 @@ final class AudioPlayer: ObservableObject {
 
     func pause() {
         guard isPlaying else { return }
+        if remote.kind != .none {
+            currentTime = remote.time
+            remote.pause()
+            isPlaying = false
+            stopTicker()
+            updateNowPlaying()
+            return
+        }
         if let frame = liveFrame, sampleRate > 0 {
             currentTime = min(duration, max(0, Double(frame) / sampleRate))
         }
@@ -290,6 +314,12 @@ final class AudioPlayer: ObservableObject {
     }
 
     func seek(to seconds: Double) {
+        if remote.kind != .none {
+            currentTime = max(0, min(seconds, max(0, duration - 0.3)))
+            remote.seek(currentTime)
+            updateNowPlaying()
+            return
+        }
         guard file != nil else { return }
         let target = max(0, min(seconds, max(0, duration - 0.3)))
         currentTime = target
@@ -424,6 +454,8 @@ final class AudioPlayer: ObservableObject {
         let token = loadToken
         scheduleToken += 1
         node.stop()
+        remote.stop()
+        appleRun = []
         file = nil
         isPlaying = false
         stopTicker()
@@ -435,9 +467,12 @@ final class AudioPlayer: ObservableObject {
 
         loadTask = Task {
             do {
-                let url = try await self.resolveURL(for: song)
+                if let url = LibraryStore.shared.localURL(for: song.id) {
+                    try self.open(url)
+                } else {
+                    try await self.openOnline(song, token: token)
+                }
                 guard token == self.loadToken else { return }
-                try self.open(url)
                 self.isLoading = false
                 LibraryStore.shared.markPlayed(song.id)
                 if autoplay {
@@ -455,10 +490,48 @@ final class AudioPlayer: ObservableObject {
         }
     }
 
-    private func resolveURL(for song: Song) async throws -> URL {
-        SystemMusic.stop()
-        if let local = LibraryStore.shared.localURL(for: song.id) { return local }
-        throw NSError(domain: "Onda", code: 2, userInfo: [NSLocalizedDescriptionKey: "El archivo ya no está en el iPhone."])
+    private func openOnline(_ song: Song, token: Int) async throws {
+        engine.pause()
+        activateSession()
+        var ref = song.remote ?? RemoteRef()
+        if let address = ref.url, let url = URL(string: address) {
+            remote.stream(url)
+            return
+        }
+        if ref.storeId == nil && ref.persistentId == nil || ref.storeId == nil && ref.preview == nil {
+            // Vino de Spotify, de un archivo o de la app Música: se busca en el catálogo.
+            if let found = await Catalog.match(song)?.remote {
+                ref.storeId = found.storeId
+                ref.preview = found.preview
+                ref.artwork = ref.artwork ?? found.artwork
+                if LibraryStore.shared.song(song.id) != nil { LibraryStore.shared.setRemote(song.id, ref) }
+            }
+        }
+        guard token == loadToken else { return }
+        if let raw = ref.persistentId, let id = UInt64(raw), await remote.appleItem(persistentId: id) { return }
+        guard token == loadToken else { return }
+        if let storeId = ref.storeId {
+            // Las siguientes de Apple Music se mandan juntas para que avancen con la pantalla apagada.
+            var run = [storeId]
+            if repeatMode != .one {
+                for next in upNext.prefix(30) {
+                    guard !next.isDownloaded, next.remote?.url == nil, let id = next.remote?.storeId else { break }
+                    run.append(id)
+                }
+            }
+            if await remote.appleQueue(storeIds: run) {
+                appleRun = run
+                return
+            }
+        }
+        guard token == loadToken else { return }
+        if let address = ref.preview, let url = URL(string: address) {
+            remote.stream(url)
+            duration = 30
+            AppState.shared.showToast("Vista previa de 30 s (la canción completa necesita Apple Music)")
+            return
+        }
+        throw NSError(domain: "Onda", code: 2, userInfo: [NSLocalizedDescriptionKey: "No está en el iPhone ni se encontró en línea."])
     }
 
     private func open(_ url: URL) throws {
@@ -523,6 +596,10 @@ final class AudioPlayer: ObservableObject {
             stopAtEnd()
             return
         }
+        if repeatMode == .one && remote.kind != .none {
+            loadCurrent(autoplay: true)
+            return
+        }
         if repeatMode == .one {
             currentTime = 0
             scheduleFrom(seconds: 0)
@@ -544,6 +621,8 @@ final class AudioPlayer: ObservableObject {
     private func stopAtEnd() {
         scheduleToken += 1
         node.stop()
+        remote.pause()
+        remote.seek(0)
         engine.pause()
         isPlaying = false
         stopTicker()
@@ -569,9 +648,46 @@ final class AudioPlayer: ObservableObject {
     }
 
     private func tick() {
+        if isPlaying && remote.kind != .none {
+            tickOnline()
+            return
+        }
         guard isPlaying, let frame = liveFrame, sampleRate > 0 else { return }
         let time = Double(frame) / sampleRate
         if time.isFinite { currentTime = min(max(0, time), duration) }
+    }
+
+    private func tickOnline() {
+        if remote.kind == .apple {
+            // Apple pudo avanzar solo mientras la app estaba en segundo plano.
+            if let id = remote.appleStoreId, let step = appleRun.firstIndex(of: id), step > 0, queue.indices.contains(index + step) {
+                index += step
+                appleRun.removeFirst(step)
+                if let now = current {
+                    duration = now.duration
+                    LibraryStore.shared.markPlayed(now.id)
+                }
+            }
+            if remote.appleStopped {
+                if duration > 0 && (currentTime > duration - 3 || remote.time < 1 && currentTime > 1 && duration - currentTime < 8) {
+                    index = min(queue.count - 1, index + max(0, appleRun.count - 1))
+                    trackEnded()
+                } else if currentTime > 1 {
+                    isPlaying = false
+                    stopTicker()
+                }
+                return
+            }
+        } else if let error = remote.streamError {
+            pause()
+            AppState.shared.showToast("No se pudo reproducir: \(error)", isError: true)
+            return
+        }
+        if let real = remote.streamDuration, abs(real - duration) > 1 {
+            duration = real
+            updateNowPlaying()
+        }
+        currentTime = duration > 0 ? min(remote.time, duration) : remote.time
     }
 
     // MARK: - Ecualizador
@@ -691,7 +807,8 @@ final class AudioPlayer: ObservableObject {
 
     func updateNowPlaying() {
         let center = MPNowPlayingInfoCenter.default()
-        guard let song = current else {
+        // Con Apple Music, la pantalla bloqueada la maneja el sistema.
+        guard remote.kind != .apple, let song = current else {
             center.nowPlayingInfo = nil
             return
         }

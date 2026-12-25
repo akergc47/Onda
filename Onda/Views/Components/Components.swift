@@ -138,6 +138,11 @@ struct SongRow: View {
                             .font(.caption2)
                             .foregroundStyle(Theme.accent)
                     }
+                    if !song.isDownloaded {
+                        Image(systemName: "cloud")
+                            .font(.caption2)
+                            .foregroundStyle(Color.secondary)
+                    }
                     Text(song.artist)
                         .font(compact ? .caption : .subheadline)
                         .foregroundStyle(Color.secondary)
@@ -196,6 +201,13 @@ struct SongMenuItems: View {
             }
         } label: {
             Label("Agregar a una playlist…", systemImage: "text.badge.plus")
+        }
+        if !song.isDownloaded && song.remote?.url != nil {
+            Button {
+                Importer.shared.downloadOnline(song)
+            } label: {
+                Label("Descargar", systemImage: "arrow.down.circle")
+            }
         }
         Divider()
         Button(role: .destructive) {

@@ -1,75 +1,33 @@
 import MediaPlayer
 import SwiftUI
 
-/// Reproductor del sistema, para las canciones protegidas de la app Música.
-@MainActor
-enum SystemMusic {
-    private(set) static var active = false
-
-    static func play(_ items: [MPMediaItem], startAt item: MPMediaItem) {
-        AudioPlayer.shared.pause()
-        let player = MPMusicPlayerController.applicationQueuePlayer
-        player.setQueue(with: MPMediaItemCollection(items: items))
-        player.nowPlayingItem = item
-        player.play()
-        active = true
-    }
-
-    static func stop() {
-        guard active else { return }
-        MPMusicPlayerController.applicationQueuePlayer.pause()
-        active = false
-    }
-}
-
-/// Tu biblioteca de la app Música del iPhone.
+/// Tu biblioteca de la app Música del iPhone (canciones, álbumes, playlists y artistas).
 struct AppleMusicView: View {
     @ObservedObject private var importer = Importer.shared
     @State private var status = MPMediaLibrary.authorizationStatus()
-    @State private var items: [MPMediaItem] = []
-    @State private var query = ""
+    @State private var library: ImportedLibrary?
+    @State private var copyable: [MPMediaItem] = []
 
     var body: some View {
-        let shown = query.trimmed.isEmpty ? items : items.filter {
-            ($0.title ?? "").localizedStandardContains(query.trimmed) || ($0.artist ?? "").localizedStandardContains(query.trimmed)
-        }
-        let copyable = items.filter { $0.assetURL != nil && !$0.hasProtectedAsset }
         List {
             if status == .authorized {
-                Section {
-                    Button {
-                        importer.importFromMusic(copyable)
-                    } label: {
-                        Label("Copiar a Onda las que se puedan (\(copyable.count))", systemImage: "square.and.arrow.down")
-                    }
-                    .disabled(copyable.isEmpty || importer.isWorking)
-                    Button {
-                        SystemMusic.stop()
-                    } label: {
-                        Label("Pausar", systemImage: "pause.fill")
-                    }
-                    if importer.isWorking {
-                        ProgressView(value: Double(importer.done), total: Double(max(importer.total, 1))).tint(Theme.accent)
-                    }
-                } footer: {
-                    Text("Las «protegidas» suenan con el reproductor de Apple: sin ecualizador y sin copiarse a Onda.")
-                }
-                Section("\(items.count) canciones en Música") {
-                    ForEach(shown, id: \.persistentID) { item in
-                        let free = item.assetURL != nil && !item.hasProtectedAsset
+                if let library {
+                    ImportedLibraryView(library: library)
+                    Section {
                         Button {
-                            SystemMusic.play(shown, startAt: item)
+                            importer.importFromMusic(copyable)
                         } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title ?? "Sin título").foregroundStyle(Color.primary).lineLimit(1)
-                                    Text(item.artist ?? "Artista desconocido").font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
-                                }
-                                Spacer()
-                                Text(free ? "Se puede copiar" : "Protegida").font(.caption).foregroundStyle(Color.secondary)
-                            }
+                            Label("Descargar en Onda las que se puedan (\(copyable.count))", systemImage: "square.and.arrow.down")
                         }
+                        .disabled(copyable.isEmpty || importer.isWorking)
+                        if importer.isWorking {
+                            ProgressView(value: Double(importer.done), total: Double(max(importer.total, 1))).tint(Theme.accent)
+                        }
+                    } footer: {
+                        Text("Solo las que no están protegidas. Las demás suenan con Apple Music: sin ecualizador.")
                     }
+                } else {
+                    ProgressView("Leyendo tu biblioteca…").frame(maxWidth: .infinity)
                 }
             } else {
                 EmptyStateView(
@@ -85,9 +43,8 @@ struct AppleMusicView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle("Música del iPhone")
+        .navigationTitle("App Música")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, prompt: "Buscar")
         .task { load() }
     }
 
@@ -105,7 +62,25 @@ struct AppleMusicView: View {
     }
 
     private func load() {
-        guard status == .authorized else { return }
-        items = MPMediaQuery.songs().items ?? []
+        guard status == .authorized, library == nil else { return }
+        let items = MPMediaQuery.songs().items ?? []
+        copyable = items.filter { $0.assetURL != nil && !$0.hasProtectedAsset }
+        let playlists = (MPMediaQuery.playlists().collections ?? []).compactMap { collection -> ImportedLibrary.Group? in
+            guard let list = collection as? MPMediaPlaylist, !list.items.isEmpty else { return nil }
+            return .init(name: list.name ?? "Playlist", detail: songCountText(list.items.count), songs: list.items.map(Self.song))
+        }
+        library = .grouped(songs: items.map(Self.song), playlists: playlists)
+    }
+
+    private static func song(_ item: MPMediaItem) -> Song {
+        var ref = RemoteRef()
+        ref.persistentId = String(item.persistentID)
+        let store = item.playbackStoreID
+        ref.storeId = store.isEmpty || store == "0" ? nil : store
+        var song = Song.online(id: "musica-\(item.persistentID)", title: item.title ?? "Sin título",
+                               artist: item.artist ?? Song.unknownArtist, album: item.albumTitle,
+                               duration: item.playbackDuration, origin: "App Música", remote: ref)
+        song.genre = item.genre
+        return song
     }
 }

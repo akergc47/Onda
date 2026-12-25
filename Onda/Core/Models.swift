@@ -25,6 +25,15 @@ struct Song: Identifiable, Codable, Hashable {
     // Campos nuevos (opcionales para que la biblioteca anterior siga abriendo)
     var uniqueId: String?        // identifica copias exactas del mismo archivo
     var genre: String?
+    var remote: RemoteRef?       // de dónde se escucha en línea
+
+    static func online(id: String, title: String, artist: String, album: String?, duration: Double, origin: String, remote: RemoteRef) -> Song {
+        var song = Song(id: id, chatId: 0, messageId: 0, fileId: 0, title: title, artist: artist, duration: duration,
+                        fileName: "", mimeType: "", size: 0, dateAdded: Date(), sourceTitle: origin)
+        song.album = album
+        song.remote = remote
+        return song
+    }
 
     var isDownloaded: Bool { localFileName != nil }
 
@@ -77,7 +86,8 @@ struct Song: Identifiable, Codable, Hashable {
     }
 
     var isLossless: Bool {
-        ["flac", "wav", "wave", "aif", "aiff", "aifc", "alac"].contains(fileExtension)
+        if !isDownloaded { return false }
+        return ["flac", "wav", "wave", "aif", "aiff", "aifc", "alac"].contains(fileExtension)
     }
 
     var bitrateKbps: Int? {
@@ -142,6 +152,15 @@ struct Song: Identifiable, Codable, Hashable {
         }
         return text.split(separator: "|").map { String($0).trimmed }.filter { !$0.isEmpty }
     }
+}
+
+/// Datos para escuchar una canción en línea.
+struct RemoteRef: Codable, Hashable {
+    var storeId: String?         // catálogo de Apple Music
+    var persistentId: String?    // canción de la app Música del iPhone
+    var url: String?             // audio libre (se puede descargar)
+    var preview: String?         // 30 segundos
+    var artwork: String?
 }
 
 struct Playlist: Identifiable, Codable, Hashable {

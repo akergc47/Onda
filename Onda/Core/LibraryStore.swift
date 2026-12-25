@@ -75,13 +75,13 @@ final class LibraryStore: ObservableObject {
             }
         }
         var lost = file.missing ?? []
-        let without = loaded.filter { $0.localFileName == nil }
+        let without = loaded.filter { $0.localFileName == nil && $0.remote == nil }
         if !without.isEmpty {
             // Copia de seguridad antes de sacar de la biblioteca lo que no tiene archivo.
             let backup = Paths.support.appendingPathComponent("library-anterior.json")
             if !fm.fileExists(atPath: backup.path) { try? data.write(to: backup) }
             lost.append(contentsOf: without)
-            loaded.removeAll { $0.localFileName == nil }
+            loaded.removeAll { $0.localFileName == nil && $0.remote == nil }
         }
         missing = lost
         songs = loaded
@@ -371,6 +371,50 @@ final class LibraryStore: ObservableObject {
         scheduleSave()
     }
 
+    // MARK: - Música en línea
+
+    /// La canción de tu biblioteca que es la misma que esta (por origen o por título y artista).
+    func existing(like other: Song) -> Song? {
+        if let found = song(other.id) { return found }
+        let wanted = normalizedKey(other)
+        return songs.first { normalizedKey($0) == wanted }
+    }
+
+    /// Agrega canciones para escuchar en línea. Devuelve cuántas eran nuevas.
+    @discardableResult
+    func addOnline(_ list: [Song]) -> Int {
+        var known = Set(songs.map { normalizedKey($0) })
+        var ids = Set(songs.map(\.id))
+        var new: [Song] = []
+        for var item in list where !known.contains(normalizedKey(item)) && !ids.contains(item.id) {
+            known.insert(normalizedKey(item))
+            ids.insert(item.id)
+            item.dateAdded = Date()
+            new.append(item)
+        }
+        if !new.isEmpty {
+            songs.append(contentsOf: new)
+            scheduleSave()
+        }
+        return new.count
+    }
+
+    /// Crea (o completa) una playlist importada.
+    func addPlaylist(named name: String, songs list: [Song]) {
+        addOnline(list)
+        let ids = list.compactMap { existing(like: $0)?.id }
+        if let found = playlists.first(where: { $0.name == name }) {
+            addSongs(ids, to: found.id)
+        } else {
+            createPlaylist(name: name, songIds: ids)
+        }
+    }
+
+    /// Recuerda dónde se encontró en línea.
+    func setRemote(_ id: String, _ remote: RemoteRef) {
+        update(id) { $0.remote = remote }
+    }
+
     // MARK: - Música nueva
 
     func hasImport(_ identity: String) -> Bool { songs.contains { $0.uniqueId == identity } }
@@ -396,8 +440,12 @@ final class LibraryStore: ObservableObject {
         // Si ya la tenías en una playlist o en Favoritas, recupera su lugar.
         let wanted = "\(Song.normalizeTitle(title))|\(Song.normalizeArtist(artist))"
         let previous = missing.firstIndex { "\(Song.normalizeTitle($0.title))|\(Song.normalizeArtist($0.artist))" == wanted }
+        // Si ya la tenías para escuchar en línea, pasa a estar descargada.
+        let online = songs.firstIndex { !$0.isDownloaded && normalizedKey($0) == wanted }
         var song: Song
-        if let previous {
+        if let online {
+            song = songs[online]
+        } else if let previous {
             song = missing.remove(at: previous)
         } else {
             song = Song(id: UUID().uuidString, chatId: 0, messageId: 0, fileId: 0, title: title, artist: artist,
@@ -417,7 +465,7 @@ final class LibraryStore: ObservableObject {
             ArtworkCache.shared.store(image.resized(maxSide: 640), for: song.id)
             song.hasCover = true
         }
-        songs.append(song)
+        if let online { songs[online] = song } else { songs.append(song) }
         scheduleSave()
     }
 

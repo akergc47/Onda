@@ -25,6 +25,11 @@ struct AddMusicView: View {
                 } label: {
                     SettingsLabel(title: "Desde la app Música", icon: "music.note", color: Theme.accent)
                 }
+                NavigationLink {
+                    SpotifyView()
+                } label: {
+                    SettingsLabel(title: "Desde Spotify", icon: "dot.radiowaves.left.and.right", color: Color.green)
+                }
                 Button {
                     importer.scanDocuments()
                 } label: {

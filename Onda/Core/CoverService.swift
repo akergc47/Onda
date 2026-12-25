@@ -113,7 +113,7 @@ final class CoverService: ObservableObject {
     }
 
     private func shouldTry(_ song: Song) -> Bool {
-        guard song.artist != Song.unknownArtist, !song.title.trimmed.isEmpty else { return false }
+        guard song.remote?.artwork != nil || (song.artist != Song.unknownArtist && !song.title.trimmed.isEmpty) else { return false }
         if let entry = registry[song.id], let status = entry["s"] {
             if status == 0 || status == 1 { return false }
             if status == 2, Date().timeIntervalSince1970 - (entry["t"] ?? 0) < 14 * 86400 { return false }
@@ -216,6 +216,7 @@ final class CoverService: ObservableObject {
     // MARK: Búsqueda de la portada
 
     private func findCoverURL(_ song: Song) async -> URL? {
+        if let art = song.remote?.artwork, let url = URL(string: art) { return url }
         let artist = song.artistList.first ?? song.artist
         let title = song.title.replacingOccurrences(of: #"\s*[\(\[].*?[\)\]]"#, with: "", options: .regularExpression).trimmed
         guard !title.isEmpty else { return nil }

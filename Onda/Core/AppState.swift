@@ -24,7 +24,7 @@ final class AppState: ObservableObject {
     static let shared = AppState()
 
     enum Tab: Hashable {
-        case home, library, search, settings
+        case home, explore, library, search, settings
     }
 
     struct Toast: Identifiable, Equatable {
@@ -101,13 +101,14 @@ final class ArtworkCache: @unchecked Sendable {
         return image
     }
 
-    /// Guarda una portada ligera: lado mayor de 640 px en JPEG (nítida en el reproductor y de ~50 KB).
+    /// Guarda una portada ligera: lado mayor de 640 px en HEIC (nítida en el reproductor y muy ligera).
     func store(_ image: UIImage, for id: String) {
         Paths.ensure(Paths.coversDir)
         let url = fileURL(id)
         let maxSide = max(image.size.width * image.scale, image.size.height * image.scale)
         let light = maxSide > 640 ? image.resized(maxSide: 640) : image
-        if let data = light.jpegData(compressionQuality: 0.72) {
+        // HEIC pesa bastante menos que JPEG con la misma nitidez.
+        if let data = light.heicData() ?? light.jpegData(compressionQuality: 0.72) {
             try? data.write(to: url, options: .atomic)
         }
         memory.setObject(light, forKey: id as NSString)

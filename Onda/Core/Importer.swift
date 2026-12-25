@@ -48,6 +48,7 @@ final class Importer: ObservableObject {
         case file(URL, move: Bool)
         case link(URL)
         case music(MPMediaItem)
+        case online(Song)
     }
 
     private var jobs: [Job] = []
@@ -80,6 +81,12 @@ final class Importer: ObservableObject {
             return
         }
         start([.link(url)], emptyMessage: "")
+    }
+
+    /// Descarga una canción de música libre.
+    func downloadOnline(_ song: Song) {
+        AppState.shared.showToast("Descargando «\(song.title)»…")
+        start([.online(song)], emptyMessage: "")
     }
 
     func importFromMusic(_ items: [MPMediaItem]) {
@@ -181,6 +188,33 @@ final class Importer: ObservableObject {
             try FileManager.default.moveItem(at: temp, to: local)
             defer { try? FileManager.default.removeItem(at: local) }
             return try await store(local, name: name, origin: "Enlace", move: false)
+        case .online(let song):
+            current = song.title
+            guard let address = song.remote?.url, let url = URL(string: address), url.scheme == "https" else {
+                throw ImportError(message: "Esta canción no se puede descargar.")
+            }
+            let key = "web-\(ondaHash(Data(address.utf8)))"
+            if LibraryStore.shared.hasImport(key) { return false }
+            let (temp, response) = try await URLSession.shared.download(from: url)
+            defer { try? FileManager.default.removeItem(at: temp) }
+            let mime = response.mimeType ?? ""
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  !mime.hasPrefix("text/"), !Song.unsupportedMimes.contains(mime) else {
+                throw ImportError(message: "El servidor no entregó un audio compatible.")
+            }
+            let ext = Song.fileExtension(forMime: mime)
+            let local = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext)
+            try FileManager.default.moveItem(at: temp, to: local)
+            defer { try? FileManager.default.removeItem(at: local) }
+            var tags = await Self.readTags(local)
+            tags.title = song.title
+            tags.artist = song.artist
+            if tags.duration <= 0 { tags.duration = song.duration }
+            if let art = song.remote?.artwork, let artURL = URL(string: art) {
+                tags.artwork = (try? await URLSession.shared.data(from: artURL))?.0
+            }
+            return try await store(local, name: "\(Paths.sanitizeFileName("\(song.artist) - \(song.title)")).\(ext)",
+                                   origin: "Música libre", move: false, tags: tags, key: key)
         case .music(let item):
             let title = item.title ?? "Audio sin título"
             current = title
