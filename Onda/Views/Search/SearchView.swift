@@ -38,6 +38,9 @@ struct SearchView: View {
                     CategoryTile(title: "Géneros", icon: "guitars.fill", colors: [Color(red: 0.95, green: 0.75, blue: 0.25), Color(red: 0.85, green: 0.40, blue: 0.15)]) {
                         GenresView()
                     }
+                    CategoryTile(title: "Descargadas", icon: "arrow.down.circle.fill", colors: [Color(red: 0.20, green: 0.75, blue: 0.55), Color(red: 0.05, green: 0.42, blue: 0.40)]) {
+                        SongsListView(title: "Descargadas", initialFilter: .downloaded)
+                    }
                     CategoryTile(title: "Artistas", icon: "music.mic", colors: [Color(red: 0.62, green: 0.40, blue: 0.98), Color(red: 0.32, green: 0.14, blue: 0.66)]) {
                         ArtistsView()
                     }
@@ -53,8 +56,8 @@ struct SearchView: View {
                     CategoryTile(title: "Nunca escuchadas", icon: "sparkles", colors: [Color(red: 0.25, green: 0.78, blue: 0.90), Color(red: 0.08, green: 0.40, blue: 0.62)]) {
                         SongsListView(title: "Nunca escuchadas", initialFilter: .unplayed)
                     }
-                    CategoryTile(title: "Agregar música", icon: "plus.circle.fill", colors: [Color(red: 0.20, green: 0.75, blue: 0.55), Color(red: 0.05, green: 0.42, blue: 0.40)]) {
-                        AddMusicView()
+                    CategoryTile(title: "Chats de Telegram", icon: "paperplane.fill", colors: [Color(red: 0.35, green: 0.62, blue: 0.95), Color(red: 0.16, green: 0.36, blue: 0.75)]) {
+                        SourcesView()
                     }
                 }
             }

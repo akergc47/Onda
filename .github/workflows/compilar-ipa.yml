@@ -33,7 +33,7 @@ jobs:
 
       - name: Compilar (sin firmar)
         run: |
-          VERSION="2.3.$BUILD"
+          VERSION="2.4.$BUILD"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           xcodebuild \
             -project Onda.xcodeproj \
@@ -56,10 +56,6 @@ jobs:
         run: |
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Onda.app Payload/
-          # Firma local solo para que SideStore/AltStore vean el grupo que comparten la app y el widget.
-          codesign -f -s - --entitlements Support/AppGroup.entitlements Payload/Onda.app/PlugIns/OndaWidget.appex
-          codesign -f -s - --entitlements Support/AppGroup.entitlements Payload/Onda.app
-          codesign -d --entitlements - Payload/Onda.app
           zip -qry Onda.ipa Payload
           ls -lh Onda.ipa
 

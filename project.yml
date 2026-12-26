@@ -4,73 +4,61 @@ options:
   deploymentTarget:
     iOS: "17.0"
   createIntermediateGroups: true
+
+packages:
+  TDLibFramework:
+    url: https://github.com/Swiftgram/TDLibFramework
+    exactVersion: "1.8.66-022d6020"
+
 targets:
   Onda:
     type: application
     platform: iOS
     deploymentTarget: "17.0"
     sources:
-      - Onda
-      - Shared
+      - path: Onda
     dependencies:
-      - target: OndaWidget
+      - package: TDLibFramework
+        product: TDLibFramework
     info:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: Onda
-        ALTAppGroups: [group.com.onda.musica]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
-        UIRequiresFullScreen: true
-        UIApplicationSupportsIndirectInputEvents: true
-        UIBackgroundModes: [audio]
-        UIFileSharingEnabled: true
-        LSSupportsOpeningDocumentsInPlace: true
-        NSLocalNetworkUsageDescription: Onda descarga canciones de tu propio servidor en la red de tu casa.
-        NSAppTransportSecurity:
-          NSAllowsLocalNetworking: true
-        ITSAppUsesNonExemptEncryption: false
+        UIBackgroundModes:
+          - audio
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+        UIRequiresFullScreen: true
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        ITSAppUsesNonExemptEncryption: false
+        UIApplicationSupportsIndirectInputEvents: true
+        NSCameraUsageDescription: "Onda usa la cámara para leer el código QR y vincular tu computadora o tu Android con tu cuenta."
+        NSLocalNetworkUsageDescription: "Onda se conecta a tu computadora en tu misma red Wi-Fi para vincularla con tu cuenta de Telegram."
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.onda.musica
         PRODUCT_NAME: Onda
-        MARKETING_VERSION: "2.3"
-        CURRENT_PROJECT_VERSION: "7"
-        TARGETED_DEVICE_FAMILY: "1"
+        MARKETING_VERSION: "1.3"
+        CURRENT_PROJECT_VERSION: "6"
         SWIFT_VERSION: "5.0"
         SWIFT_STRICT_CONCURRENCY: minimal
+        TARGETED_DEVICE_FAMILY: "1"
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        SWIFT_OPTIMIZATION_LEVEL: "-Osize"
-        SWIFT_COMPILATION_MODE: wholemodule
-        DEAD_CODE_STRIPPING: true
-  OndaWidget:
-    type: app-extension
-    platform: iOS
-    deploymentTarget: "17.0"
-    sources:
-      - OndaWidget
-      - Shared
-    info:
-      path: Support/Widget-Info.plist
-      properties:
-        CFBundleDisplayName: Onda
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        ALTAppGroups: [group.com.onda.musica]
-        NSExtension:
-          NSExtensionPointIdentifier: com.apple.widgetkit-extension
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.onda.musica.widget
-        PRODUCT_NAME: OndaWidget
-        MARKETING_VERSION: "2.3"
-        CURRENT_PROJECT_VERSION: "7"
-        TARGETED_DEVICE_FAMILY: "1"
-        SWIFT_VERSION: "5.0"
-        SWIFT_STRICT_CONCURRENCY: minimal
-        SKIP_INSTALL: true
+        ENABLE_BITCODE: NO
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        DEAD_CODE_STRIPPING: YES
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lc++"
+          - "-lz"
+    scheme:
+      gatherCoverageData: false

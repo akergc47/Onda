@@ -6,13 +6,13 @@ import SwiftUI
 private struct LibraryFile: Codable {
     var songs: [Song]
     var playlists: [Playlist]
+    var sources: [SourceChat]?
     var recent: [String]
     // Campos nuevos (opcionales para abrir bibliotecas anteriores)
     var favorites: [String]?
+    var excluded: [Song]?
     var plays: [PlayEvent]?
     var ignoredDuplicates: [String]?
-    /// Canciones de una versión anterior que no tenían archivo en el iPhone.
-    var missing: [Song]?
 }
 
 /// Resultado del análisis de duplicados.
@@ -22,7 +22,7 @@ private struct DuplicateInfo {
     var groupKeyById: [String: String] = [:]
 }
 
-/// Biblioteca local: canciones, playlists, favoritas, historial y duplicados.
+/// Biblioteca local: canciones, playlists, favoritas, historial, duplicados y descargas.
 @MainActor
 final class LibraryStore: ObservableObject {
     static let shared = LibraryStore()
@@ -31,11 +31,13 @@ final class LibraryStore: ObservableObject {
         didSet { rebuildIndex() }
     }
     @Published private(set) var playlists: [Playlist] = []
+    @Published private(set) var sources: [SourceChat] = []
     @Published private(set) var recent: [String] = []
+    @Published private(set) var downloadProgress: [String: Double] = [:]
     @Published private(set) var favorites: Set<String> = [] {
         didSet { version += 1 }
     }
-    private var missing: [Song] = []
+    @Published private(set) var excluded: [Song] = []
     @Published private(set) var plays: [PlayEvent] = []
     @Published private(set) var ignoredDuplicates: Set<String> = [] {
         didSet { version += 1 }
@@ -53,6 +55,9 @@ final class LibraryStore: ObservableObject {
     private var libraryCache: (version: Int, songs: [Song])?
     private var normalizedCache: [String: String] = [:]
     private var saveTask: Task<Void, Never>?
+    private var pendingDownloads: [String] = []
+    private var activeDownloads = 0
+    private let maxConcurrentDownloads = 2
 
     private init() {
         Pref.registerDefaults()
@@ -65,6 +70,10 @@ final class LibraryStore: ObservableObject {
     private func load() {
         guard let data = try? Data(contentsOf: Paths.libraryFile),
               let file = try? JSONDecoder().decode(LibraryFile.self, from: data) else { return }
+        // Copia única de la biblioteca de las versiones 2.x, por si hiciera falta recuperarla.
+        if file.sources == nil {
+            try? FileManager.default.copyItem(at: Paths.libraryFile, to: Paths.libraryFile.appendingPathExtension("2x"))
+        }
         var loaded = file.songs
         let fm = FileManager.default
         let offline = Paths.offlineDir
@@ -74,26 +83,19 @@ final class LibraryStore: ObservableObject {
                 loaded[i].localFileName = nil
             }
         }
-        var lost = file.missing ?? []
-        let without = loaded.filter { $0.localFileName == nil && $0.remote == nil }
-        if !without.isEmpty {
-            // Copia de seguridad antes de sacar de la biblioteca lo que no tiene archivo.
-            let backup = Paths.support.appendingPathComponent("library-anterior.json")
-            if !fm.fileExists(atPath: backup.path) { try? data.write(to: backup) }
-            lost.append(contentsOf: without)
-            loaded.removeAll { $0.localFileName == nil && $0.remote == nil }
-        }
-        missing = lost
         songs = loaded
         playlists = file.playlists
+        sources = file.sources ?? []
         recent = file.recent
         favorites = Set(file.favorites ?? [])
+        excluded = file.excluded ?? []
         plays = file.plays ?? []
         ignoredDuplicates = Set(file.ignoredDuplicates ?? [])
         rebuildIndex()
     }
 
     func scheduleSave() {
+        SyncService.shared.libraryChanged()
         saveTask?.cancel()
         saveTask = Task {
             try? await Task.sleep(nanoseconds: 700_000_000)
@@ -111,11 +113,12 @@ final class LibraryStore: ObservableObject {
         let snapshot = LibraryFile(
             songs: songs,
             playlists: playlists,
+            sources: sources,
             recent: recent,
             favorites: Array(favorites),
+            excluded: excluded,
             plays: plays,
-            ignoredDuplicates: Array(ignoredDuplicates),
-            missing: missing
+            ignoredDuplicates: Array(ignoredDuplicates)
         )
         let url = Paths.libraryFile
         if sync {
@@ -164,6 +167,8 @@ final class LibraryStore: ObservableObject {
 
     var recentlyPlayed: [Song] { recent.compactMap { song($0) } }
 
+    var downloadedSongs: [Song] { library.filter { $0.isDownloaded }.sorted { $0.dateAdded > $1.dateAdded } }
+
     var favoriteSongs: [Song] { library.filter { favorites.contains($0.id) } }
 
     var mostPlayed: [Song] {
@@ -203,10 +208,20 @@ final class LibraryStore: ObservableObject {
         playlist.songIds.compactMap { song($0) }
     }
 
-    /// Agrupa canciones por origen, artista, álbum o playlist.
+    func songs(fromChat chatId: Int64) -> [Song] {
+        library.filter { $0.chatId == chatId }.sorted { $0.dateAdded > $1.dateAdded }
+    }
+
+    func countBySource() -> [Int64: Int] {
+        var counts: [Int64: Int] = [:]
+        for s in library { counts[s.chatId, default: 0] += 1 }
+        return counts
+    }
+
+    /// Agrupa canciones por chat, artista, álbum o playlist.
     func groups(of list: [Song], by kind: GroupKind) -> [SongGroup] {
         switch kind {
-        case .origin:
+        case .chat:
             return Dictionary(grouping: list, by: { $0.sourceTitle })
                 .map { SongGroup(title: $0.key, songs: $0.value) }
                 .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
@@ -371,102 +386,50 @@ final class LibraryStore: ObservableObject {
         scheduleSave()
     }
 
-    // MARK: - Música en línea
+    // MARK: - Sincronización
 
-    /// La canción de tu biblioteca que es la misma que esta (por origen o por título y artista).
-    func existing(like other: Song) -> Song? {
-        if let found = song(other.id) { return found }
-        let wanted = normalizedKey(other)
-        return songs.first { normalizedKey($0) == wanted }
-    }
-
-    /// Agrega canciones para escuchar en línea. Devuelve cuántas eran nuevas.
+    /// Agrega canciones nuevas y actualiza las existentes. Devuelve cuántas fueron nuevas.
     @discardableResult
-    func addOnline(_ list: [Song]) -> Int {
-        var known = Set(songs.map { normalizedKey($0) })
-        var ids = Set(songs.map(\.id))
-        var new: [Song] = []
-        for var item in list where !known.contains(normalizedKey(item)) && !ids.contains(item.id) {
-            known.insert(normalizedKey(item))
-            ids.insert(item.id)
-            item.dateAdded = Date()
-            new.append(item)
-        }
-        if !new.isEmpty {
-            songs.append(contentsOf: new)
-            scheduleSave()
-        }
-        return new.count
-    }
-
-    /// Crea (o completa) una playlist importada.
-    func addPlaylist(named name: String, songs list: [Song]) {
-        addOnline(list)
-        let ids = list.compactMap { existing(like: $0)?.id }
-        if let found = playlists.first(where: { $0.name == name }) {
-            addSongs(ids, to: found.id)
-        } else {
-            createPlaylist(name: name, songIds: ids)
-        }
-    }
-
-    /// Recuerda dónde se encontró en línea.
-    func setRemote(_ id: String, _ remote: RemoteRef) {
-        update(id) { $0.remote = remote }
-    }
-
-    // MARK: - Música nueva
-
-    func hasImport(_ identity: String) -> Bool { songs.contains { $0.uniqueId == identity } }
-
-    /// Registra un archivo que ya está en la carpeta de música.
-    func addImported(file url: URL, originalName: String, tags: AudioTags, origin: String, identity: String) {
-        let base = (originalName as NSString).deletingPathExtension.replacingOccurrences(of: "_", with: " ").trimmed
-        var title = tags.title?.trimmed ?? ""
-        var artist = tags.artist?.trimmed ?? ""
-        if title.isEmpty {
-            let parts = base.components(separatedBy: " - ")
-            if parts.count >= 2 {
-                if artist.isEmpty { artist = parts[0].trimmed }
-                title = parts.dropFirst().joined(separator: " - ").trimmed
+    func merge(_ incoming: [Song]) -> Int {
+        let excludedIds = Set(excluded.map(\.id))
+        var list = songs
+        var idx = index
+        var added = 0
+        var arrived: [Song] = []
+        for s in incoming where !excludedIds.contains(s.id) {
+            if let i = idx[s.id] {
+                var existing = list[i]
+                existing.fileId = s.fileId
+                existing.thumbFileId = s.thumbFileId
+                existing.size = s.size
+                existing.sourceTitle = s.sourceTitle
+                existing.uniqueId = s.uniqueId ?? existing.uniqueId
+                if existing.miniThumb == nil { existing.miniThumb = s.miniThumb }
+                if !existing.isDownloaded {
+                    existing.title = s.title
+                    existing.artist = s.artist
+                    if s.duration > 0 { existing.duration = s.duration }
+                }
+                list[i] = existing
             } else {
-                title = base
+                idx[s.id] = list.count
+                list.append(s)
+                arrived.append(s)
+                added += 1
             }
         }
-        if title.isEmpty { title = Song.untitled }
-        if artist.isEmpty { artist = Song.unknownArtist }
-        let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-
-        // Si ya la tenías en una playlist o en Favoritas, recupera su lugar.
-        let wanted = "\(Song.normalizeTitle(title))|\(Song.normalizeArtist(artist))"
-        let previous = missing.firstIndex { "\(Song.normalizeTitle($0.title))|\(Song.normalizeArtist($0.artist))" == wanted }
-        // Si ya la tenías para escuchar en línea, pasa a estar descargada.
-        let online = songs.firstIndex { !$0.isDownloaded && normalizedKey($0) == wanted }
-        var song: Song
-        if let online {
-            song = songs[online]
-        } else if let previous {
-            song = missing.remove(at: previous)
-        } else {
-            song = Song(id: UUID().uuidString, chatId: 0, messageId: 0, fileId: 0, title: title, artist: artist,
-                        duration: tags.duration, fileName: originalName, mimeType: "", size: size,
-                        dateAdded: Date(), sourceTitle: origin)
-        }
-        song.localFileName = url.lastPathComponent
-        song.fileName = url.lastPathComponent
-        song.mimeType = ""
-        song.size = size
-        song.uniqueId = identity
-        song.sourceTitle = origin
-        if tags.duration > 0 { song.duration = tags.duration }
-        if let album = tags.album?.trimmed, !album.isEmpty { song.album = album }
-        if let genre = tags.genre, let clean = LibraryStore.cleanGenre(genre) { song.genre = clean }
-        if let data = tags.artwork, let image = UIImage(data: data) {
-            ArtworkCache.shared.store(image.resized(maxSide: 640), for: song.id)
-            song.hasCover = true
-        }
-        if let online { songs[online] = song } else { songs.append(song) }
+        songs = list
         scheduleSave()
+        // Canciones que pediste con «Agregar a biblioteca» y ya llegaron: se acomodan en su playlist.
+        if !arrived.isEmpty { LibraryAdder.shared.songsArrived(arrived) }
+        return added
+    }
+
+    func updateFileIds(songId: String, fileId: Int, thumbFileId: Int?) {
+        update(songId) {
+            $0.fileId = fileId
+            if let thumbFileId { $0.thumbFileId = thumbFileId }
+        }
     }
 
     func markHasCover(_ id: String) {
@@ -484,6 +447,7 @@ final class LibraryStore: ObservableObject {
         if recent.count > 40 { recent = Array(recent.prefix(40)) }
         plays.append(PlayEvent(s: id, d: Date()))
         trimPlays()
+        SyncService.shared.recordPlay(id)
         scheduleSave()
     }
 
@@ -547,7 +511,7 @@ final class LibraryStore: ObservableObject {
             .map { $0 }
     }
 
-    /// Artistas más escuchados del mes (los más escuchados).
+    /// Artistas más escuchados del mes (para recomendaciones de YouTube).
     func monthlyTopArtists(limit: Int = 4) -> [String] {
         var counts: [String: Int] = [:]
         for item in topPlayed(days: 30, limit: 500) where item.song.artist != Song.unknownArtist {
@@ -573,6 +537,7 @@ final class LibraryStore: ObservableObject {
         recent = []
         recomputeMonthlyTop()
         scheduleSave()
+        SyncService.shared.recordReset()
     }
 
     private func update(_ id: String, _ change: (inout Song) -> Void) {
@@ -591,26 +556,42 @@ final class LibraryStore: ObservableObject {
 
     func removeSong(_ id: String) { removeSongs([id]) }
 
-    /// Borra canciones de la biblioteca y sus archivos del iPhone.
+    /// Quita canciones de la biblioteca (no se borran de Telegram) y recuerda no volver a agregarlas.
     func removeSongs(_ ids: [String], quiet: Bool = false) {
         let idSet = Set(ids)
         guard !idSet.isEmpty else { return }
-        for song in songs where idSet.contains(song.id) {
-            if let name = song.localFileName {
-                try? FileManager.default.removeItem(at: Paths.offlineDir.appendingPathComponent(name))
-            }
-            ArtworkCache.shared.remove(song.id)
+        for id in idSet {
+            removeDownload(id)
+            ArtworkCache.shared.remove(id)
         }
         LyricsStore.shared.delete(Array(idSet))
-        let count = songs.filter { idSet.contains($0.id) }.count
+        let removed = songs.filter { idSet.contains($0.id) }
+        excluded.append(contentsOf: removed.map { song -> Song in
+            var copy = song
+            copy.localFileName = nil
+            return copy
+        })
         songs.removeAll { idSet.contains($0.id) }
         for i in playlists.indices { playlists[i].songIds.removeAll { idSet.contains($0) } }
         recent.removeAll { idSet.contains($0) }
         favorites.subtract(idSet)
         scheduleSave()
         if !quiet {
-            AppState.shared.showToast(count == 1 ? "Canción borrada" : "Se borraron \(songCountText(count))")
+            AppState.shared.showToast(removed.count == 1 ? "Se quitó de tu biblioteca" : "Se quitaron \(songCountText(removed.count))")
         }
+    }
+
+    func restoreExcluded(_ ids: [String], quiet: Bool = false) {
+        let idSet = Set(ids)
+        let restored = excluded.filter { idSet.contains($0.id) }
+        excluded.removeAll { idSet.contains($0.id) }
+        merge(restored)
+        if !quiet { AppState.shared.showToast("Se restauraron \(songCountText(restored.count))") }
+    }
+
+    func clearExcluded() {
+        excluded.removeAll()
+        scheduleSave()
     }
 
     // MARK: - Favoritas
@@ -631,13 +612,18 @@ final class LibraryStore: ObservableObject {
             favorites.formUnion(idSet)
             let playlistId = ensureFavoritesPlaylist()
             addSongs(ids, to: playlistId, quiet: true)
-            if UserDefaults.standard.bool(forKey: Pref.lyricsWithDownloads) {
-                for s in ids.compactMap({ song($0) }) {
-                    Task { await LyricsStore.shared.saveForOffline(s) }
+            let list = ids.compactMap { song($0) }
+            if UserDefaults.standard.bool(forKey: Pref.favoritesAutoDownload) {
+                for s in list {
+                    if s.isDownloaded {
+                        Task { await LyricsStore.shared.saveForOffline(s) }
+                    } else if TelegramService.shared.isReady {
+                        download(s)
+                    }
                 }
             }
             if wasEmpty {
-                AppState.shared.showToast("Se creó tu playlist «Favoritas». Ahí verás tus canciones con ❤️.")
+                AppState.shared.showToast("Se creó tu playlist «Favoritas». Tus favoritas se descargan para escucharlas sin conexión.")
             } else {
                 AppState.shared.showToast(idSet.count == 1 ? "Agregada a Favoritas" : "\(songCountText(idSet.count)) agregadas a Favoritas")
             }
@@ -652,6 +638,8 @@ final class LibraryStore: ObservableObject {
         scheduleSave()
     }
 
+    func ensureFavoritesPlaylistForSync() { ensureFavoritesPlaylist() }
+
     @discardableResult
     private func ensureFavoritesPlaylist() -> UUID {
         if let existing = favoritesPlaylist { return existing.id }
@@ -659,7 +647,7 @@ final class LibraryStore: ObservableObject {
         let playlist = Playlist(
             id: UUID(),
             name: "Favoritas",
-            details: "Tus canciones con ❤️, siempre a la mano.",
+            details: "Tus canciones con ❤️, listas para escuchar sin conexión.",
             songIds: Array(favorites).filter { song($0) != nil },
             createdAt: now,
             updatedAt: now,
@@ -668,6 +656,37 @@ final class LibraryStore: ObservableObject {
         )
         playlists.insert(playlist, at: 0)
         return playlist.id
+    }
+
+    // MARK: - Chats de origen
+
+    func isSource(_ chatId: Int64) -> Bool { sources.contains { $0.id == chatId } }
+
+    func addSource(_ chat: TGChat) {
+        guard !isSource(chat.id) else { return }
+        sources.append(SourceChat(id: chat.id, title: chat.title, kind: chat.kind, photoFileId: chat.photoFileId, isSavedMessages: chat.isSavedMessages))
+        scheduleSave()
+    }
+
+    func removeSource(_ chatId: Int64, removeSongs: Bool) {
+        sources.removeAll { $0.id == chatId }
+        if Int64(UserDefaults.standard.integer(forKey: Pref.defaultChat)) == chatId {
+            UserDefaults.standard.removeObject(forKey: Pref.defaultChat)
+        }
+        if removeSongs {
+            let ids = songs.filter { $0.chatId == chatId && !$0.isDownloaded }.map(\.id)
+            let idSet = Set(ids)
+            songs.removeAll { idSet.contains($0.id) }
+            for i in playlists.indices { playlists[i].songIds.removeAll { idSet.contains($0) } }
+            recent.removeAll { idSet.contains($0) }
+            favorites.subtract(idSet)
+            LyricsStore.shared.delete(ids)
+        }
+        scheduleSave()
+    }
+
+    func toggleSource(_ chat: TGChat) {
+        if isSource(chat.id) { removeSource(chat.id, removeSongs: false) } else { addSource(chat) }
     }
 
     // MARK: - Playlists
@@ -794,7 +813,7 @@ final class LibraryStore: ObservableObject {
         return ids.filter { seen.insert($0).inserted }
     }
 
-    // MARK: - Archivos
+    // MARK: - Descargas sin conexión
 
     func localURL(for id: String) -> URL? {
         guard let name = song(id)?.localFileName else { return nil }
@@ -802,35 +821,208 @@ final class LibraryStore: ObservableObject {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
+    func isDownloading(_ id: String) -> Bool { downloadProgress[id] != nil }
+
+    func download(_ song: Song) {
+        guard let current = self.song(song.id), !current.isDownloaded, downloadProgress[song.id] == nil else { return }
+        downloadProgress[song.id] = 0
+        pendingDownloads.append(song.id)
+        pumpDownloads()
+    }
+
+    func download(_ list: [Song]) {
+        let candidates = list.filter { !$0.isDownloaded && downloadProgress[$0.id] == nil }
+        guard !candidates.isEmpty else {
+            AppState.shared.showToast("Todo ya está descargado")
+            return
+        }
+        guard TelegramService.shared.isReady else {
+            AppState.shared.showToast("Conecta Telegram para descargar canciones", isError: true)
+            return
+        }
+        for s in candidates { download(s) }
+        AppState.shared.showToast("Descargando \(songCountText(candidates.count))…")
+    }
+
+    func downloadAll() { download(library) }
+
+    func cancelAllDownloads() {
+        for id in pendingDownloads { downloadProgress[id] = nil }
+        pendingDownloads.removeAll()
+    }
+
+    private func pumpDownloads() {
+        while activeDownloads < maxConcurrentDownloads, !pendingDownloads.isEmpty {
+            let id = pendingDownloads.removeFirst()
+            guard let s = song(id) else {
+                downloadProgress[id] = nil
+                continue
+            }
+            activeDownloads += 1
+            Task {
+                await self.performDownload(s)
+                self.activeDownloads -= 1
+                self.pumpDownloads()
+            }
+        }
+    }
+
+    private func performDownload(_ s: Song) async {
+        do {
+            let source = try await TelegramService.shared.fetchAudioFile(for: s) { progress in
+                // Solo avisa cada 2 % para no redibujar la app con cada pedacito descargado.
+                if let old = self.downloadProgress[s.id], progress - old >= 0.02 || progress >= 1 {
+                    self.downloadProgress[s.id] = progress
+                }
+            }
+            try saveOffline(songId: s.id, from: source)
+        } catch {
+            AppState.shared.showToast("No se pudo descargar «\(s.title)»: \(error.localizedDescription)", isError: true)
+        }
+        downloadProgress[s.id] = nil
+    }
+
+    /// Copia el archivo a "Música sin conexión" para escucharlo sin internet (y guarda su letra).
+    func saveOffline(songId: String, from source: URL) throws {
+        guard let s = song(songId) else { return }
+        if s.isDownloaded, localURL(for: songId) != nil { return }
+        let fm = FileManager.default
+        var ext = (s.fileName as NSString).pathExtension.lowercased()
+        if ext.isEmpty { ext = source.pathExtension.lowercased() }
+        if ext.isEmpty { ext = Song.fileExtension(forMime: s.mimeType) }
+        let serverId = abs(s.messageId) >> 20
+        let base = Paths.sanitizeFileName("\(s.artist) - \(s.title)")
+        let name = "\(base) (\(serverId)).\(ext)"
+        Paths.ensure(Paths.offlineDir)
+        let destination = Paths.offlineDir.appendingPathComponent(name)
+        if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+        try fm.copyItem(at: source, to: destination)
+        update(songId) { $0.localFileName = name }
+        Task {
+            await self.enrichMetadata(id: songId, url: destination)
+            if UserDefaults.standard.bool(forKey: Pref.lyricsWithDownloads), let updated = self.song(songId) {
+                await LyricsStore.shared.saveForOffline(updated)
+            }
+        }
+    }
+
+    func removeDownload(_ id: String) {
+        guard let s = song(id), let name = s.localFileName else { return }
+        try? FileManager.default.removeItem(at: Paths.offlineDir.appendingPathComponent(name))
+        update(id) { $0.localFileName = nil }
+    }
+
+    func removeDownloads(_ ids: [String]) {
+        for id in ids { removeDownload(id) }
+    }
+
+    func removeAllDownloads() {
+        for s in songs where s.isDownloaded { removeDownload(s.id) }
+    }
+
     func offlineSize() async -> Int64 {
         let url = Paths.offlineDir
         return await Task.detached(priority: .utility) { Paths.directorySize(url) }.value
     }
 
-    /// Libera espacio: portadas y letras de canciones que ya no tienes.
+    /// Libera espacio: caché de Telegram, portadas que ya no se usan y letras de canciones sin descargar.
     func lighten() async -> Int64 {
         let before = await totalAppSize()
-        let known = songs + missing
-        let keep = Set(known.map(\.id)).union(playlists.compactMap(\.coverKey))
+        await TelegramService.shared.clearTelegramCache()
+        let keep = Set(songs.map(\.id)).union(playlists.compactMap(\.coverKey))
         let coversDir = Paths.coversDir
         await Task.detached(priority: .utility) {
             let fm = FileManager.default
             let files = (try? fm.contentsOfDirectory(at: coversDir, includingPropertiesForKeys: nil)) ?? []
-            for file in files where !keep.contains(file.deletingPathExtension().lastPathComponent) {
-                try? fm.removeItem(at: file)
+            for file in files {
+                let key = file.deletingPathExtension().lastPathComponent
+                if !keep.contains(key) && !key.hasPrefix("chat-") { try? fm.removeItem(at: file) }
             }
         }.value
-        LyricsStore.shared.deleteAll(except: Set(songs.map(\.id)))
-        RemoteImageCache.shared.clear()
+        let keepLyrics = Set(songs.filter { $0.isDownloaded || favorites.contains($0.id) }.map(\.id))
+        LyricsStore.shared.deleteAll(except: keepLyrics)
+        try? FileManager.default.removeItem(at: Paths.youtubeCacheFile)
         let after = await totalAppSize()
         return max(0, before - after)
     }
 
-    func totalAppSize() async -> Int64 {
-        let dirs = [Paths.offlineDir, Paths.coversDir, Paths.lyricsDir]
-        return await Task.detached(priority: .utility) {
-            dirs.reduce(Int64(0)) { $0 + Paths.directorySize($1) }
+    /// Borra las portadas guardadas de canciones sin descargar (se vuelven a bajar cuando las veas).
+    func clearCoverCache() async {
+        let keep = Set(songs.filter { $0.isDownloaded }.map(\.id)).union(playlists.compactMap(\.coverKey))
+        let coversDir = Paths.coversDir
+        await Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            let files = (try? fm.contentsOfDirectory(at: coversDir, includingPropertiesForKeys: nil)) ?? []
+            for file in files {
+                let key = file.deletingPathExtension().lastPathComponent
+                if !keep.contains(key) { try? fm.removeItem(at: file) }
+            }
         }.value
+        for id in songs.filter({ !$0.isDownloaded && $0.hasCover }).map(\.id) {
+            ArtworkCache.shared.forget(id)
+        }
+        var list = songs
+        for i in list.indices where !list[i].isDownloaded { list[i].hasCover = false }
+        songs = list
+        scheduleSave()
+    }
+
+    func totalAppSize() async -> Int64 {
+        let dirs = [Paths.offlineDir, Paths.coversDir, Paths.lyricsDir, Paths.tdlibFiles]
+        let telegramCache = await TelegramService.shared.telegramCacheSize()
+        let local = await Task.detached(priority: .utility) {
+            dirs.dropLast().reduce(Int64(0)) { $0 + Paths.directorySize($1) }
+        }.value
+        return local + telegramCache
+    }
+
+    /// Lee las etiquetas del archivo (álbum, género, portada, duración real).
+    private func enrichMetadata(id: String, url: URL) async {
+        let asset = AVURLAsset(url: url)
+        var title: String?
+        var artist: String?
+        var album: String?
+        var genre: String?
+        var artwork: Data?
+        if let items = try? await asset.load(.commonMetadata) {
+            for item in items {
+                guard let key = item.commonKey else { continue }
+                if key == .commonKeyTitle {
+                    title = try? await item.load(.stringValue)
+                } else if key == .commonKeyArtist {
+                    artist = try? await item.load(.stringValue)
+                } else if key == .commonKeyAlbumName {
+                    album = try? await item.load(.stringValue)
+                } else if key == .commonKeyArtwork {
+                    artwork = try? await item.load(.dataValue)
+                }
+            }
+        }
+        if genre == nil, let all = try? await asset.load(.metadata) {
+            let identifiers: [AVMetadataIdentifier] = [
+                .id3MetadataContentType, .iTunesMetadataUserGenre, .quickTimeMetadataGenre,
+            ]
+            for identifier in identifiers {
+                if let item = AVMetadataItem.metadataItems(from: all, filteredByIdentifier: identifier).first,
+                   let value = try? await item.load(.stringValue), !value.trimmed.isEmpty {
+                    genre = value
+                    break
+                }
+            }
+        }
+        let duration = try? await asset.load(.duration)
+
+        update(id) { s in
+            if let album, !album.trimmed.isEmpty { s.album = album.trimmed }
+            if s.title == Song.untitled, let title, !title.trimmed.isEmpty { s.title = title.trimmed }
+            if s.artist == Song.unknownArtist, let artist, !artist.trimmed.isEmpty { s.artist = artist.trimmed }
+            if let duration, duration.seconds.isFinite, duration.seconds > 0 { s.duration = duration.seconds }
+            if let genre, let clean = LibraryStore.cleanGenre(genre) { s.genre = clean }
+        }
+        if let artwork, let image = UIImage(data: artwork) {
+            ArtworkCache.shared.store(image.resized(maxSide: 900), for: id)
+            update(id) { $0.hasCover = true }
+        }
     }
 
     private static let id3Genres: [Int: String] = [
@@ -854,3 +1046,83 @@ final class LibraryStore: ObservableObject {
         return text.isEmpty ? nil : text
     }
 }
+
+// MARK: - Chat predeterminado, «Agregar a biblioteca» y sincronización
+
+extension LibraryStore {
+    /// Chat donde «Agregar a biblioteca» manda los enlaces: el único que tienes o el que elegiste.
+    var defaultChat: SourceChat? {
+        if sources.count == 1 { return sources.first }
+        let chosen = Int64(UserDefaults.standard.integer(forKey: Pref.defaultChat))
+        return sources.first { $0.id == chosen }
+    }
+
+    var needsDefaultChoice: Bool { sources.count > 1 && defaultChat == nil }
+
+    func setDefaultChat(_ chatId: Int64) {
+        UserDefaults.standard.set(Int(chatId), forKey: Pref.defaultChat)
+        objectWillChange.send()
+        scheduleSave()
+    }
+
+    func syncSetSources(_ list: [SourceChat]) { sources = list }
+    func syncSetFavorites(_ set: Set<String>) { favorites = set }
+    func syncSetIgnored(_ set: Set<String>) { ignoredDuplicates = set }
+    func syncSetPlaylists(_ list: [Playlist]) { playlists = list }
+
+    /// Géneros que cambiaste en otro dispositivo (en un solo paso).
+    func syncSetGenres(_ changes: [String: String?]) {
+        var list = songs
+        var changed = false
+        for (id, genre) in changes {
+            guard let i = index[id], list.indices.contains(i), list[i].genre != genre else { continue }
+            list[i].genre = genre
+            changed = true
+        }
+        if changed { songs = list }
+    }
+
+    /// Reproducciones sumadas de todos tus dispositivos. Devuelve true si algo cambió.
+    @discardableResult
+    func syncApplyStats(totals: [String: (count: Int, last: Int)], plays newPlays: [PlayEvent], recent newRecent: [String]) -> Bool {
+        var list = songs
+        var changed = false
+        for i in list.indices {
+            let total = totals[list[i].id]
+            let count = total?.count ?? 0
+            let lastSec = total?.last ?? 0
+            if list[i].playCount != count {
+                list[i].playCount = count
+                changed = true
+            }
+            let current = Int((list[i].lastPlayed?.timeIntervalSince1970 ?? 0).rounded(.down))
+            if current != lastSec {
+                list[i].lastPlayed = lastSec > 0 ? Date(timeIntervalSince1970: TimeInterval(lastSec)) : nil
+                changed = true
+            }
+        }
+        if changed { songs = list }
+        if newPlays.count != plays.count { changed = true }
+        plays = newPlays
+        if !newRecent.isEmpty { recent = newRecent }
+        return changed
+    }
+
+    func syncEnsureFavoritesPlaylist() {
+        if !favorites.isEmpty && favoritesPlaylist == nil { ensureFavoritesPlaylistForSync() }
+    }
+
+    func syncSetPlaylistSongs(_ id: UUID, _ songIds: [String]) {
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[i].songIds = songIds
+        playlists[i].updatedAt = Date()
+        scheduleSave()
+    }
+
+    func syncCommit() {
+        rebuildIndex()
+        objectWillChange.send()
+        scheduleSave()
+    }
+}
+

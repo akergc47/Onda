@@ -28,8 +28,7 @@ struct ArtworkView: View {
 
     @ViewBuilder
     private var content: some View {
-        // Si ya está en memoria se pinta de inmediato, sin parpadeo.
-        if let image = image ?? song.flatMap({ ArtworkCache.shared.cached($0.id) }) {
+        if let image {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFill()
@@ -72,14 +71,10 @@ struct ArtworkView: View {
         guard loadedId == song.id else { return }
         image = best.image
         isMini = best.isMini
-        // Canciones en línea: su portada se baja directo (caché en disco), sin esperar turno.
-        if !song.hasCover, let art = song.remote?.artwork {
-            let side = size ?? 200
-            var address = art
-            if side <= 80 { address = art.replacingOccurrences(of: "500x500", with: "250x250") }
-            if let url = URL(string: address), let online = await RemoteImageCache.shared.image(for: url), loadedId == song.id {
-                withAnimation(.easeOut(duration: 0.2)) { image = online; isMini = false }
-                return
+        if best.image == nil || best.isMini {
+            if let fetched = await TelegramService.shared.fetchCover(for: song), loadedId == song.id {
+                image = fetched
+                isMini = false
             }
         }
         // Si la portada falta o es muy chica, se busca una buena (640 px, ligera) y se cambia sola.
@@ -149,8 +144,8 @@ struct SongRow: View {
                             .font(.caption2)
                             .foregroundStyle(Theme.accent)
                     }
-                    if !song.isDownloaded {
-                        Image(systemName: "cloud")
+                    if song.isDownloaded {
+                        Image(systemName: "arrow.down.circle.fill")
                             .font(.caption2)
                             .foregroundStyle(Color.secondary)
                     }
@@ -161,6 +156,9 @@ struct SongRow: View {
                 }
             }
             Spacer(minLength: 6)
+            if let progress = store.downloadProgress[song.id] {
+                DownloadRing(progress: progress)
+            }
             if selected == nil {
                 Menu {
                     SongMenuItems(song: song)
@@ -213,9 +211,21 @@ struct SongMenuItems: View {
         } label: {
             Label("Agregar a una playlist…", systemImage: "text.badge.plus")
         }
-        if !song.isDownloaded && song.remote?.url != nil {
+        Divider()
+        if song.isDownloaded {
+            Button(role: .destructive) {
+                store.removeDownload(song.id)
+            } label: {
+                Label("Eliminar descarga", systemImage: "trash")
+            }
+        } else if store.isDownloading(song.id) {
+            Button {} label: {
+                Label("Descargando…", systemImage: "arrow.down.circle.dotted")
+            }
+            .disabled(true)
+        } else {
             Button {
-                Importer.shared.downloadOnline(song)
+                store.download(song)
             } label: {
                 Label("Descargar", systemImage: "arrow.down.circle")
             }
@@ -224,8 +234,27 @@ struct SongMenuItems: View {
         Button(role: .destructive) {
             store.removeSong(song.id)
         } label: {
-            Label("Borrar del iPhone", systemImage: "trash")
+            Label("Quitar de la biblioteca", systemImage: "minus.circle")
         }
+    }
+}
+
+struct DownloadRing: View {
+    let progress: Double
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color.secondary.opacity(0.25), lineWidth: 2.5)
+            Circle()
+                .trim(from: 0, to: max(0.03, progress))
+                .stroke(Theme.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(Theme.accent)
+                .frame(width: 6, height: 6)
+        }
+        .frame(width: 20, height: 20)
+        .animation(.linear(duration: 0.2), value: progress)
     }
 }
 
@@ -387,7 +416,6 @@ struct PlaylistCover: View {
     @EnvironmentObject private var store: LibraryStore
     @ObservedObject private var profile = ProfileStore.shared
     @State private var custom: UIImage? = nil
-    @AppStorage(Pref.playlistMosaic) private var useMosaic = true
 
     var body: some View {
         Rectangle()
@@ -415,18 +443,6 @@ struct PlaylistCover: View {
     private var content: some View {
         if let custom {
             Image(uiImage: custom).resizable().scaledToFill()
-        } else if useMosaic && !store.songs(in: playlist).isEmpty {
-            ZStack(alignment: .bottomTrailing) {
-                mosaic
-                if playlist.isFavorites || playlist.isMostPlayed {
-                    Image(systemName: playlist.isFavorites ? "heart.fill" : "flame.fill")
-                        .font(.system(size: (size ?? 200) * 0.11, weight: .bold))
-                        .foregroundStyle(Color.white)
-                        .padding((size ?? 200) * 0.05)
-                        .background(Theme.accent, in: Circle())
-                        .padding((size ?? 200) * 0.04)
-                }
-            }
         } else if playlist.isFavorites {
             SpecialCoverArt(icon: "heart.fill", title: "Favoritas", colors: [Color(red: 1.0, green: 0.35, blue: 0.48), Color(red: 0.62, green: 0.16, blue: 0.62)])
         } else if playlist.isMostPlayed {
@@ -448,20 +464,9 @@ struct PlaylistCover: View {
         }
     }
 
-    /// Primero canciones de álbumes distintos, para que no se repita la misma portada.
-    private var coverSongs: [Song] {
-        let all = store.songs(in: playlist)
-        var seen = Set<String>()
-        var songs = Array(all.filter { seen.insert("\($0.album ?? $0.id)|\($0.artist)").inserted }.prefix(4))
-        if songs.count < 4 {
-            songs += all.filter { song in !songs.contains { $0.id == song.id } }.prefix(4 - songs.count)
-        }
-        return songs
-    }
-
     @ViewBuilder
     private var mosaic: some View {
-        let songs = coverSongs
+        let songs = Array(store.songs(in: playlist).prefix(4))
         if songs.count >= 4 {
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
@@ -563,11 +568,12 @@ struct AvatarView: View {
     }
 }
 
-/// Tu foto de perfil (nítida): la que subiste.
+/// Tu foto de perfil (nítida): la de Telegram o la que subiste.
 struct ProfileAvatar: View {
     var size: CGFloat = 34
 
     @ObservedObject private var profile = ProfileStore.shared
+    @EnvironmentObject private var telegram: TelegramService
 
     var body: some View {
         Group {
@@ -576,12 +582,47 @@ struct ProfileAvatar: View {
                     .resizable()
                     .scaledToFill()
             } else {
-                AvatarView(mini: nil, name: "Onda", size: size)
+                AvatarView(mini: nil, name: telegram.userName.isEmpty ? "Onda" : telegram.userName, size: size)
             }
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
         .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+    }
+}
+
+/// Foto real de un chat de Telegram.
+struct ChatAvatar: View {
+    let chatId: Int64
+    let title: String
+    var photoFileId: Int? = nil
+    var miniThumb: String? = nil
+    var isSavedMessages = false
+    var size: CGFloat = 44
+
+    @State private var image: UIImage? = nil
+
+    var body: some View {
+        Group {
+            if isSavedMessages {
+                ZStack {
+                    LinearGradient(colors: [Color(red: 0.33, green: 0.65, blue: 0.98), Color(red: 0.16, green: 0.42, blue: 0.86)], startPoint: .top, endPoint: .bottom)
+                    Image(systemName: "bookmark.fill")
+                        .font(.system(size: size * 0.42, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                }
+            } else if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                AvatarView(mini: miniThumb, name: title, size: size)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .task(id: chatId) {
+            guard !isSavedMessages else { return }
+            image = await TelegramService.shared.chatPhoto(chatId: chatId, fileId: photoFileId)
+        }
     }
 }
 

@@ -3,12 +3,16 @@ import UIKit
 
 /// Pantallas dentro de la pestaña Configuración.
 enum SettingsRoute: Hashable {
-    case addMusic
+    case telegram
     case equalizer
     case lyrics
     case storage
+    case downloads
     case duplicates
+    case removed
+    case youtube
     case appearance
+    case sync
     case covers
 }
 
@@ -24,7 +28,7 @@ final class AppState: ObservableObject {
     static let shared = AppState()
 
     enum Tab: Hashable {
-        case home, explore, library, search, settings
+        case home, discover, library, search, settings
     }
 
     struct Toast: Identifiable, Equatable {
@@ -101,20 +105,26 @@ final class ArtworkCache: @unchecked Sendable {
         return image
     }
 
-    /// Guarda una portada ligera: lado mayor de 640 px en HEIC (nítida en el reproductor y muy ligera).
+    /// Guarda una portada ligera: lado mayor de 640 px en JPEG (nítida en el reproductor y de ~50 KB).
     func store(_ image: UIImage, for id: String) {
         Paths.ensure(Paths.coversDir)
         let url = fileURL(id)
         let maxSide = max(image.size.width * image.scale, image.size.height * image.scale)
         let light = maxSide > 640 ? image.resized(maxSide: 640) : image
-        // HEIC pesa bastante menos que JPEG con la misma nitidez.
-        if let data = light.heicData() ?? light.jpegData(compressionQuality: 0.72) {
+        if let data = light.jpegData(compressionQuality: 0.72) {
             try? data.write(to: url, options: .atomic)
         }
         memory.setObject(light, forKey: id as NSString)
     }
 
-    /// Ruta del archivo de una portada .
+    /// Guarda los bytes tal cual (imágenes que llegan de tus otros dispositivos).
+    func storeData(_ data: Data, for id: String) {
+        Paths.ensure(Paths.coversDir)
+        try? data.write(to: fileURL(id), options: .atomic)
+        if let image = UIImage(data: data) { memory.setObject(image, forKey: id as NSString) }
+    }
+
+    /// Ruta del archivo de una portada (para la sincronización).
     func diskURL(_ id: String) -> URL { fileURL(id) }
 
     func hasFile(_ id: String) -> Bool { FileManager.default.fileExists(atPath: fileURL(id).path) }
@@ -129,7 +139,7 @@ final class ArtworkCache: @unchecked Sendable {
         try? FileManager.default.removeItem(at: fileURL(id))
     }
 
-    /// Miniatura borrosa (~40 px) de bibliotecas antiguas.
+    /// Miniatura borrosa (~40 px) que viene incluida en el mensaje de Telegram.
     func mini(for song: Song) -> UIImage? {
         guard let base64 = song.miniThumb else { return nil }
         let key = song.id as NSString

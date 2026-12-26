@@ -1,9 +1,8 @@
 import Foundation
 
-/// Una canción guardada en el iPhone. Algunos campos vienen de versiones anteriores y se
-/// conservan para que la biblioteca que ya tenías siga abriendo.
+/// Una canción guardada en uno de tus chats de Telegram.
 struct Song: Identifiable, Codable, Hashable {
-    var id: String
+    var id: String               // "<chatId>_<messageId>"
     var chatId: Int64
     var messageId: Int64
     var fileId: Int
@@ -15,25 +14,16 @@ struct Song: Identifiable, Codable, Hashable {
     var fileName: String
     var mimeType: String
     var size: Int64
-    var miniThumb: String?       // miniatura JPEG en base64 (bibliotecas antiguas)
+    var miniThumb: String?       // miniatura JPEG en base64 que manda Telegram
     var dateAdded: Date
-    var localFileName: String?   // archivo en "Música sin conexión"
+    var localFileName: String?   // archivo descargado en "Música sin conexión"
     var sourceTitle: String
     var playCount: Int = 0
     var lastPlayed: Date?
     var hasCover: Bool = false
     // Campos nuevos (opcionales para que la biblioteca anterior siga abriendo)
-    var uniqueId: String?        // identifica copias exactas del mismo archivo
+    var uniqueId: String?        // identificador único del archivo en Telegram (detecta copias exactas)
     var genre: String?
-    var remote: RemoteRef?       // de dónde se escucha en línea
-
-    static func online(id: String, title: String, artist: String, album: String?, duration: Double, origin: String, remote: RemoteRef) -> Song {
-        var song = Song(id: id, chatId: 0, messageId: 0, fileId: 0, title: title, artist: artist, duration: duration,
-                        fileName: "", mimeType: "", size: 0, dateAdded: Date(), sourceTitle: origin)
-        song.album = album
-        song.remote = remote
-        return song
-    }
 
     var isDownloaded: Bool { localFileName != nil }
 
@@ -86,8 +76,7 @@ struct Song: Identifiable, Codable, Hashable {
     }
 
     var isLossless: Bool {
-        if !isDownloaded { return false }
-        return ["flac", "wav", "wave", "aif", "aiff", "aifc", "alac"].contains(fileExtension)
+        ["flac", "wav", "wave", "aif", "aiff", "aifc", "alac"].contains(fileExtension)
     }
 
     var bitrateKbps: Int? {
@@ -99,6 +88,113 @@ struct Song: Identifiable, Codable, Hashable {
         if isLossless { return "\(formatLabel) · sin pérdida" }
         if let kbps = bitrateKbps { return "\(formatLabel) · \(kbps) kbps" }
         return formatLabel
+    }
+
+    enum Classification {
+        case song(Song)
+        case unsupported
+        case notAudio
+    }
+
+    /// Convierte un mensaje de TDLib en canción. Solo acepta audio; videos, imágenes y otros archivos se ignoran.
+    static func classify(message m: TDObject, chatId: Int64, chatTitle: String) -> Classification {
+        guard let content = m.obj("content") else { return .notAudio }
+        let messageId = m.i64("id")
+        let date = Date(timeIntervalSince1970: TimeInterval(m.i64("date")))
+
+        var title = ""
+        var artist = ""
+        var fileName = ""
+        var mime = ""
+        var duration = 0.0
+        var file: TDObject?
+        var mini: String?
+        var thumbFile: TDObject?
+
+        switch content.tdType {
+        case "messageAudio":
+            guard let audio = content.obj("audio") else { return .notAudio }
+            title = audio.str("title").trimmed
+            artist = audio.str("performer").trimmed
+            fileName = audio.str("file_name")
+            mime = audio.str("mime_type").lowercased()
+            duration = Double(audio.i64("duration"))
+            file = audio.obj("audio")
+            mini = audio.obj("album_cover_minithumbnail")?.str("data")
+            thumbFile = audio.obj("album_cover_thumbnail")?.obj("file")
+            let ext = (fileName as NSString).pathExtension.lowercased()
+            if unsupportedExtensions.contains(ext) || unsupportedMimes.contains(mime) { return .unsupported }
+            if mime.hasPrefix("video/") || mime.hasPrefix("image/") { return .notAudio }
+        case "messageDocument":
+            guard let doc = content.obj("document") else { return .notAudio }
+            fileName = doc.str("file_name")
+            mime = doc.str("mime_type").lowercased()
+            let ext = (fileName as NSString).pathExtension.lowercased()
+            if mime.hasPrefix("video/") || mime.hasPrefix("image/") || mime.hasPrefix("text/") { return .notAudio }
+            if unsupportedExtensions.contains(ext) || unsupportedMimes.contains(mime) {
+                return mime.hasPrefix("audio/") || unsupportedExtensions.contains(ext) ? .unsupported : .notAudio
+            }
+            let videoExtensions: Set<String> = ["mp4", "mov", "mkv", "avi", "webm", "m4v", "3gp", "flv", "wmv"]
+            var looksLikeAudio = playableExtensions.contains(ext)
+            if !looksLikeAudio && mime.hasPrefix("audio/") && !videoExtensions.contains(ext) {
+                looksLikeAudio = true
+            }
+            guard looksLikeAudio else { return .notAudio }
+            file = doc.obj("document")
+            mini = doc.obj("minithumbnail")?.str("data")
+            thumbFile = doc.obj("thumbnail")?.obj("file")
+        default:
+            return .notAudio
+        }
+
+        guard let f = file else { return .notAudio }
+
+        // Si el audio no trae etiquetas, intenta "Artista - Título" desde el nombre del archivo.
+        let baseName = (fileName as NSString).deletingPathExtension
+            .replacingOccurrences(of: "_", with: " ")
+            .trimmed
+        if title.isEmpty {
+            let parts = baseName.components(separatedBy: " - ")
+            if parts.count >= 2 {
+                if artist.isEmpty { artist = parts[0].trimmed }
+                title = parts.dropFirst().joined(separator: " - ").trimmed
+            } else {
+                title = baseName
+            }
+        }
+        if title.isEmpty { title = untitled }
+        if artist.isEmpty { artist = unknownArtist }
+        if fileName.isEmpty { fileName = "audio_\(messageId).\(fileExtension(forMime: mime))" }
+
+        let size = f.i64("size") != 0 ? f.i64("size") : f.i64("expected_size")
+        let thumbId = thumbFile.map { $0.int("id") }
+        let unique = f.obj("remote")?.str("unique_id").nilIfEmpty
+
+        let song = Song(
+            id: "\(chatId)_\(messageId)",
+            chatId: chatId,
+            messageId: messageId,
+            fileId: f.int("id"),
+            thumbFileId: (thumbId ?? 0) == 0 ? nil : thumbId,
+            title: title,
+            artist: artist,
+            album: nil,
+            duration: duration,
+            fileName: fileName,
+            mimeType: mime,
+            size: size,
+            miniThumb: mini?.nilIfEmpty,
+            dateAdded: date,
+            localFileName: nil,
+            sourceTitle: chatTitle,
+            uniqueId: unique
+        )
+        return .song(song)
+    }
+
+    static func from(message m: TDObject, chatId: Int64, chatTitle: String) -> Song? {
+        if case .song(let song) = classify(message: m, chatId: chatId, chatTitle: chatTitle) { return song }
+        return nil
     }
 
     // MARK: Normalización (para detectar duplicados)
@@ -154,12 +250,6 @@ struct Song: Identifiable, Codable, Hashable {
     }
 }
 
-/// Datos para escuchar una canción en línea.
-struct RemoteRef: Codable, Hashable {
-    var url: String?             // audio libre (se puede descargar)
-    var artwork: String?
-}
-
 struct Playlist: Identifiable, Codable, Hashable {
     var id: UUID
     var name: String
@@ -177,6 +267,15 @@ struct Playlist: Identifiable, Codable, Hashable {
 enum PlaylistKind {
     static let favorites = "favorites"
     static let mostPlayed = "mostPlayed"
+}
+
+/// Chat de Telegram que usas como "disco" de música.
+struct SourceChat: Identifiable, Codable, Hashable {
+    var id: Int64
+    var title: String
+    var kind: String
+    var photoFileId: Int?
+    var isSavedMessages: Bool?
 }
 
 /// Cada vez que escuchas una canción (sirve para "lo más escuchado del mes").
@@ -285,13 +384,14 @@ enum SongSort: String, CaseIterable, Identifiable {
 }
 
 enum SongFilter: String, CaseIterable, Identifiable {
-    case all, favorites, duplicates, unplayed
+    case all, favorites, downloaded, duplicates, unplayed
     var id: String { rawValue }
 
     var label: String {
         switch self {
         case .all: return "Todas"
         case .favorites: return "Favoritas"
+        case .downloaded: return "Descargadas"
         case .duplicates: return "Duplicadas"
         case .unplayed: return "Sin escuchar"
         }
@@ -301,6 +401,7 @@ enum SongFilter: String, CaseIterable, Identifiable {
         switch self {
         case .all: return "music.note"
         case .favorites: return "heart.fill"
+        case .downloaded: return "arrow.down.circle.fill"
         case .duplicates: return "square.on.square"
         case .unplayed: return "sparkles"
         }
@@ -309,16 +410,25 @@ enum SongFilter: String, CaseIterable, Identifiable {
 
 /// Forma de agrupar canciones para borrar letras o descargas por grupo.
 enum GroupKind: String, CaseIterable, Identifiable {
-    case origin, artist, album, playlist
+    case chat, artist, album, playlist
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .origin: return "Origen"
+        case .chat: return "Chat"
         case .artist: return "Artista"
         case .album: return "Álbum"
         case .playlist: return "Playlist"
         }
     }
+}
+
+struct TGChat: Identifiable, Hashable {
+    let id: Int64
+    let title: String
+    let kind: String
+    let miniThumb: String?
+    let isSavedMessages: Bool
+    var photoFileId: Int? = nil
 }
 
 extension Song {

@@ -2,7 +2,7 @@ import Foundation
 import ImageIO
 import UIKit
 
-/// Imágenes de internet (portadas) guardadas en el iPhone para no volver a bajarlas.
+/// Imágenes de internet (Descubrir, YouTube, playlists) guardadas en el iPhone para no volver a bajarlas.
 final class RemoteImageCache: @unchecked Sendable {
     static let shared = RemoteImageCache()
 
@@ -10,8 +10,7 @@ final class RemoteImageCache: @unchecked Sendable {
     private let directory: URL
 
     private init() {
-        memory.countLimit = 400
-        memory.totalCostLimit = 60 * 1024 * 1024
+        memory.countLimit = 200
         directory = Paths.caches.appendingPathComponent("imagenes", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
@@ -22,37 +21,12 @@ final class RemoteImageCache: @unchecked Sendable {
 
     func cached(_ url: URL) -> UIImage? { memory.object(forKey: url.absoluteString as NSString) }
 
-    private let flights = Flights()
-
-    private actor Flights {
-        private var running: [URL: Task<UIImage?, Never>] = [:]
-
-        func run(_ url: URL, _ work: @escaping @Sendable () async -> UIImage?) async -> UIImage? {
-            if let task = running[url] { return await task.value }
-            let task = Task { await work() }
-            running[url] = task
-            let image = await task.value
-            running[url] = nil
-            return image
-        }
-    }
-
-    private func remember(_ image: UIImage, _ url: URL) -> UIImage {
-        let ready = image.preparingForDisplay() ?? image
-        let cost = Int(ready.size.width * ready.size.height * ready.scale * ready.scale) * 4
-        memory.setObject(ready, forKey: url.absoluteString as NSString, cost: cost)
-        return ready
-    }
-
     func image(for url: URL) async -> UIImage? {
         if let hit = cached(url) { return hit }
-        return await flights.run(url) { await self.fetch(url) }
-    }
-
-    private func fetch(_ url: URL) async -> UIImage? {
         let file = fileURL(for: url)
         if let data = try? Data(contentsOf: file), let image = UIImage(data: data) {
-            return remember(image, url)
+            memory.setObject(image, forKey: url.absoluteString as NSString)
+            return image
         }
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
@@ -60,7 +34,8 @@ final class RemoteImageCache: @unchecked Sendable {
               (result.1 as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
               let image = UIImage(data: result.0) else { return nil }
         try? result.0.write(to: file, options: .atomic)
-        return remember(image, url)
+        memory.setObject(image, forKey: url.absoluteString as NSString)
+        return image
     }
 
     var size: Int64 { Paths.directorySize(directory) }
@@ -138,7 +113,7 @@ final class CoverService: ObservableObject {
     }
 
     private func shouldTry(_ song: Song) -> Bool {
-        guard song.remote?.artwork != nil || (song.artist != Song.unknownArtist && !song.title.trimmed.isEmpty) else { return false }
+        guard song.artist != Song.unknownArtist, !song.title.trimmed.isEmpty else { return false }
         if let entry = registry[song.id], let status = entry["s"] {
             if status == 0 || status == 1 { return false }
             if status == 2, Date().timeIntervalSince1970 - (entry["t"] ?? 0) < 14 * 86400 { return false }
@@ -188,6 +163,9 @@ final class CoverService: ObservableObject {
                         let song = self.bulkSongs[self.bulkNext]
                         self.bulkNext += 1
                         if await self.improve(song, force: true) != nil {
+                            self.bulkFound += 1
+                        } else if !song.hasCover, song.thumbFileId != nil, TelegramService.shared.isReady,
+                                  await TelegramService.shared.fetchCover(for: song) != nil {
                             self.bulkFound += 1
                         }
                         self.bulkDone += 1
@@ -241,7 +219,6 @@ final class CoverService: ObservableObject {
     // MARK: Búsqueda de la portada
 
     private func findCoverURL(_ song: Song) async -> URL? {
-        if let art = song.remote?.artwork, let url = URL(string: art) { return url }
         let artist = song.artistList.first ?? song.artist
         let title = song.title.replacingOccurrences(of: #"\s*[\(\[].*?[\)\]]"#, with: "", options: .regularExpression).trimmed
         guard !title.isEmpty else { return nil }
@@ -263,7 +240,7 @@ final class CoverService: ObservableObject {
             }
         }
         var components = URLComponents(string: "https://itunes.apple.com/search")
-        let region = (Locale.current.region?.identifier ?? "MX").lowercased()
+        let region = (UserDefaults.standard.string(forKey: Pref.ytRegion) ?? "MX").lowercased()
         components?.queryItems = [
             URLQueryItem(name: "term", value: "\(artist) \(title)"),
             URLQueryItem(name: "entity", value: "song"),
@@ -282,35 +259,15 @@ final class CoverService: ObservableObject {
     }
 
     private func deezerSearch(_ query: String) async -> [DZTrack] {
-        var components = URLComponents(string: "https://api.deezer.com/search")
-        components?.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: "6")]
-        guard let url = components?.url else { return [] }
         for _ in 0..<2 {
-            guard let result = try? await URLSession.shared.data(from: url),
-                  let reply = try? JSONDecoder().decode(DZReply.self, from: result.0) else { return [] }
-            guard reply.error?.code == 4 else { return reply.data ?? [] }
-            // Demasiadas búsquedas seguidas: espera y vuelve a intentar.
-            pausedUntil = Date().addingTimeInterval(6)
-            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            do {
+                return try await DiscoverService.deezerList(path: "/search", items: [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: "6")])
+            } catch {
+                guard error.localizedDescription.contains("Demasiadas") else { return [] }
+                pausedUntil = Date().addingTimeInterval(6)
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+            }
         }
         return []
     }
-}
-
-private struct DZReply: Decodable {
-    struct Failure: Decodable { let code: Int? }
-    let data: [DZTrack]?
-    let error: Failure?
-}
-
-private struct DZTrack: Decodable {
-    struct Artist: Decodable { let name: String }
-    struct Album: Decodable {
-        let cover_medium: String?
-        let cover_big: String?
-    }
-    let title: String
-    let title_short: String?
-    let artist: Artist?
-    let album: Album?
 }

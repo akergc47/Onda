@@ -4,16 +4,18 @@ import SwiftUI
 
 struct StorageView: View {
     @EnvironmentObject private var store: LibraryStore
+    @EnvironmentObject private var telegram: TelegramService
     @ObservedObject private var lyrics = LyricsStore.shared
 
     @State private var music: Int64 = 0
     @State private var lyricsSize: Int64 = 0
     @State private var covers: Int64 = 0
+    @State private var cache: Int64 = 0
     @State private var working = false
     @State private var confirmLighten = false
 
     var body: some View {
-        let total = music + lyricsSize + covers
+        let total = music + lyricsSize + covers + cache
         List {
             Section {
                 VStack(alignment: .leading, spacing: 12) {
@@ -25,13 +27,15 @@ struct StorageView: View {
                         (music, Theme.accent),
                         (lyricsSize, Color.purple),
                         (covers, Color.orange),
+                        (cache, Color.blue),
                     ])
                     .frame(height: 14)
                 }
                 .padding(.vertical, 6)
-                storageRow("Música", music, Theme.accent)
+                storageRow("Música descargada", music, Theme.accent)
                 storageRow("Letras (\(lyrics.storedIds.count))", lyricsSize, Color.purple)
                 storageRow("Portadas", covers, Color.orange)
+                storageRow("Caché de Telegram", cache, Color.blue)
             }
 
             Section {
@@ -42,6 +46,27 @@ struct StorageView: View {
                         SettingsLabel(title: "Aligerar la app", icon: "leaf.fill", color: Color.mint)
                         if working { ProgressView() }
                     }
+                }
+                Button {
+                    run {
+                        await telegram.clearTelegramCache()
+                        AppState.shared.showToast("Caché de Telegram vaciada")
+                    }
+                } label: {
+                    SettingsLabel(title: "Vaciar caché de Telegram", icon: "paperplane.fill", color: Color.blue)
+                }
+                Button {
+                    run {
+                        await store.clearCoverCache()
+                        AppState.shared.showToast("Portadas borradas; se volverán a bajar cuando las veas")
+                    }
+                } label: {
+                    SettingsLabel(title: "Borrar portadas guardadas", icon: "photo.stack", color: Color.orange)
+                }
+                NavigationLink {
+                    ManageContentView(kind: .downloads)
+                } label: {
+                    SettingsLabel(title: "Administrar descargas", icon: "arrow.down.circle.fill", color: Color.green)
                 }
                 NavigationLink {
                     ManageContentView(kind: .lyrics)
@@ -66,7 +91,7 @@ struct StorageView: View {
                 }
             }
         } message: {
-            Text("Se borran portadas y letras que ya no se usan. Tu música y tus playlists no se tocan.")
+            Text("Se vacía la caché de Telegram, se borran portadas que ya no se usan y letras de canciones sin descargar. Tus descargas y playlists no se tocan.")
         }
     }
 
@@ -93,6 +118,7 @@ struct StorageView: View {
         lyricsSize = await lyrics.totalSize()
         let coversDir = Paths.coversDir
         covers = await Task.detached(priority: .utility) { Paths.directorySize(coversDir) }.value
+        cache = await telegram.telegramCacheSize()
     }
 }
 
@@ -120,14 +146,14 @@ struct StorageBar: View {
     }
 }
 
-// MARK: - Administrar letras
+// MARK: - Administrar letras o descargas
 
 enum ManagedContent {
-    case lyrics
+    case lyrics, downloads
 
-    var title: String { "Letras guardadas" }
-    var noun: String { "letras" }
-    var icon: String { "quote.bubble.fill" }
+    var title: String { self == .lyrics ? "Letras guardadas" : "Descargas" }
+    var noun: String { self == .lyrics ? "letras" : "descargas" }
+    var icon: String { self == .lyrics ? "quote.bubble.fill" : "arrow.down.circle.fill" }
 }
 
 struct ManageContentView: View {
@@ -135,13 +161,16 @@ struct ManageContentView: View {
 
     @EnvironmentObject private var store: LibraryStore
     @ObservedObject private var lyrics = LyricsStore.shared
-    @State private var groupKind: GroupKind = .origin
+    @State private var groupKind: GroupKind = .chat
     @State private var size: Int64 = 0
     @State private var confirmAll = false
     @State private var groupToDelete: SongGroup? = nil
 
     private var items: [Song] {
-        store.songs.filter { lyrics.hasStored($0.id) }
+        switch kind {
+        case .lyrics: return store.songs.filter { lyrics.hasStored($0.id) }
+        case .downloads: return store.songs.filter { $0.isDownloaded }
+        }
     }
 
     var body: some View {
@@ -168,7 +197,9 @@ struct ManageContentView: View {
                 }
                 .disabled(list.isEmpty)
             } footer: {
-                Text("Las letras pesan pocos KB. Si las borras, se vuelven a buscar cuando tengas internet.")
+                Text(kind == .lyrics
+                     ? "Las letras se guardan comprimidas (pocos KB cada una). Si las borras, se vuelven a buscar cuando tengas internet."
+                     : "Las canciones siguen en tu biblioteca; solo se borra el archivo del iPhone.")
             }
 
             Section {
@@ -238,17 +269,23 @@ struct ManageContentView: View {
     }
 
     private func delete(_ ids: [String]) {
-        lyrics.delete(ids)
+        switch kind {
+        case .lyrics: lyrics.delete(ids)
+        case .downloads: store.removeDownloads(ids)
+        }
         AppState.shared.showToast("Se eliminaron \(ids.count) \(kind.noun)")
         Task { size = await currentSize() }
     }
 
     private func currentSize() async -> Int64 {
-        await lyrics.totalSize()
+        switch kind {
+        case .lyrics: return await lyrics.totalSize()
+        case .downloads: return await store.offlineSize()
+        }
     }
 }
 
-/// Selección una por una de letras para borrar.
+/// Selección una por una de letras o descargas para borrar.
 struct ContentPickerView: View {
     let kind: ManagedContent
 
@@ -259,7 +296,7 @@ struct ContentPickerView: View {
     @State private var confirm = false
 
     var body: some View {
-        let all = store.songs.filter { lyrics.hasStored($0.id) }
+        let all = kind == .lyrics ? store.songs.filter { lyrics.hasStored($0.id) } : store.songs.filter { $0.isDownloaded }
         let list = SongSort.title.sort(all.filter { $0.matches(query) })
         List {
             ForEach(list) { song in
@@ -310,7 +347,78 @@ struct ContentPickerView: View {
     }
 
     private func remove(_ ids: [String]) {
-        lyrics.delete(ids)
+        switch kind {
+        case .lyrics: lyrics.delete(ids)
+        case .downloads: store.removeDownloads(ids)
+        }
         AppState.shared.showToast("Se eliminaron \(ids.count) \(kind.noun)")
+    }
+}
+
+// MARK: - Canciones quitadas
+
+struct RemovedSongsView: View {
+    @EnvironmentObject private var store: LibraryStore
+    @State private var selection: Set<String> = []
+
+    var body: some View {
+        let removed = store.excluded
+        List {
+            Section {
+                ForEach(removed) { song in
+                    HStack(spacing: 12) {
+                        SelectionCircle(selected: selection.contains(song.id))
+                        ArtworkView(song: song, size: 40, cornerRadius: 6)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(song.title).lineLimit(1)
+                            Text("\(song.artist) · \(song.sourceTitle)")
+                                .font(.footnote)
+                                .foregroundStyle(Color.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if selection.contains(song.id) { selection.remove(song.id) } else { selection.insert(song.id) }
+                    }
+                    .swipeActions {
+                        Button {
+                            store.restoreExcluded([song.id])
+                        } label: {
+                            Label("Restaurar", systemImage: "arrow.uturn.backward")
+                        }
+                        .tint(Color.green)
+                    }
+                }
+            } footer: {
+                Text("Estas canciones no se vuelven a agregar al sincronizar. Restaura las que quieras de vuelta en tu biblioteca.")
+            }
+        }
+        .listStyle(.insetGrouped)
+        .overlay {
+            if removed.isEmpty {
+                ContentUnavailableView("Nada quitado", systemImage: "checkmark.circle", description: Text("Las canciones que quites de tu biblioteca aparecerán aquí."))
+            }
+        }
+        .navigationTitle("Canciones quitadas")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(selection.count == removed.count && !removed.isEmpty ? "Ninguna" : "Todas") {
+                    selection = selection.count == removed.count ? [] : Set(removed.map(\.id))
+                }
+                .disabled(removed.isEmpty)
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !selection.isEmpty {
+                ActionBar {
+                    ActionBarButton(title: "Restaurar \(selection.count)", icon: "arrow.uturn.backward.circle") {
+                        store.restoreExcluded(Array(selection))
+                        selection = []
+                    }
+                }
+            }
+        }
     }
 }

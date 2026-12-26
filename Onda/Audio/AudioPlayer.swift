@@ -26,12 +26,8 @@ final class AudioPlayer: ObservableObject {
     static let shared = AudioPlayer()
 
     // Cola
-    @Published private(set) var queue: [Song] = [] {
-        didSet { persistQueue() }
-    }
-    @Published private(set) var index = 0 {
-        didSet { UserDefaults.standard.set(index, forKey: "player.index") }
-    }
+    @Published private(set) var queue: [Song] = []
+    @Published private(set) var index = 0
     @Published private(set) var isPlaying = false
     @Published private(set) var isLoading = false
     private(set) var currentTime: Double = 0 {
@@ -88,10 +84,6 @@ final class AudioPlayer: ObservableObject {
     private var artworkImage: UIImage?
     private var isRestoringEQ = false
 
-    // En línea
-    private let remote = RemoteBackend()
-    private var showingVideo = false
-
     private init() {
         engine.attach(node)
         engine.attach(eq)
@@ -105,11 +97,6 @@ final class AudioPlayer: ObservableObject {
         observeSystemEvents()
         configureRemoteCommands()
         engine.prepare()
-        restoreQueue()
-        remote.onEnd = { [weak self] in
-            guard let self, self.isPlaying else { return }
-            self.trackEnded()
-        }
     }
 
     // MARK: - Sesión de audio
@@ -165,7 +152,7 @@ final class AudioPlayer: ObservableObject {
 
     private func handleRouteChange(reasonRaw: UInt?) {
         guard let reasonRaw, let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw) else { return }
-        // Se desconectaron los audífonos o la bocina Bluetooth: pausa, como otros reproductores.
+        // Se desconectaron los audífonos o la bocina Bluetooth: pausa, como Apple Music.
         if reason == .oldDeviceUnavailable && isPlaying { pause() }
     }
 
@@ -222,7 +209,8 @@ final class AudioPlayer: ObservableObject {
     /// Reproduce una lista empezando por la posición indicada.
     func play(songs input: [Song], startAt start: Int = 0, shuffled: Bool = false) {
         guard !input.isEmpty else { return }
-        // Nunca repite la misma canción aunque esté repetida.
+        PreviewPlayer.shared.stop()
+        // Nunca repite la misma canción aunque esté en varios chats.
         let startId = input.indices.contains(start) ? input[start].id : input[0].id
         var list = input
         if UserDefaults.standard.bool(forKey: Pref.hideDuplicates) {
@@ -268,15 +256,7 @@ final class AudioPlayer: ObservableObject {
 
     func play() {
         guard current != nil else { return }
-        if remote.isActive {
-            guard !isPlaying else { return }
-            activateSession()
-            remote.play()
-            isPlaying = true
-            startTicker()
-            updateNowPlaying()
-            return
-        }
+        PreviewPlayer.shared.stop()
         guard file != nil else {
             if !isLoading { loadCurrent(autoplay: true) }
             return
@@ -300,14 +280,6 @@ final class AudioPlayer: ObservableObject {
 
     func pause() {
         guard isPlaying else { return }
-        if remote.isActive {
-            currentTime = remote.time
-            remote.pause()
-            isPlaying = false
-            stopTicker()
-            updateNowPlaying()
-            return
-        }
         if let frame = liveFrame, sampleRate > 0 {
             currentTime = min(duration, max(0, Double(frame) / sampleRate))
         }
@@ -319,12 +291,6 @@ final class AudioPlayer: ObservableObject {
     }
 
     func seek(to seconds: Double) {
-        if remote.isActive {
-            currentTime = max(0, min(seconds, max(0, duration - 0.3)))
-            remote.seek(currentTime)
-            updateNowPlaying()
-            return
-        }
         guard file != nil else { return }
         let target = max(0, min(seconds, max(0, duration - 0.3)))
         currentTime = target
@@ -427,44 +393,6 @@ final class AudioPlayer: ObservableObject {
         queue = Array(queue[...index]) + upcoming
     }
 
-    func jump(toSongId id: String) {
-        guard let target = queue.indices.first(where: { $0 > index && queue[$0].id == id })
-                ?? queue.firstIndex(where: { $0.id == id }) else { return }
-        index = target
-        loadCurrent(autoplay: true)
-    }
-
-    /// Suena dentro de Onda (archivo descargado o música libre), sin abrir YouTube.
-    func playsInApp(_ song: Song) -> Bool {
-        song.remote?.url != nil || LibraryStore.shared.localURL(for: song.id) != nil
-    }
-
-    func waitUntilLoaded() async {
-        await loadTask?.value
-    }
-
-    // MARK: - Cola guardada (para que el widget funcione aunque la app se haya cerrado)
-
-    private static var queueFile: URL { Paths.support.appendingPathComponent("queue.json") }
-
-    private func persistQueue() {
-        let songs = queue
-        let url = Self.queueFile
-        Task.detached(priority: .utility) {
-            if let data = try? JSONEncoder().encode(songs) { try? data.write(to: url, options: .atomic) }
-        }
-    }
-
-    private func restoreQueue() {
-        guard let data = try? Data(contentsOf: Self.queueFile),
-              let songs = try? JSONDecoder().decode([Song].self, from: data), !songs.isEmpty else { return }
-        let saved = UserDefaults.standard.integer(forKey: "player.index")
-        queue = songs
-        originalQueue = songs
-        index = songs.indices.contains(saved) ? saved : 0
-        duration = current?.duration ?? 0
-    }
-
     // MARK: - Temporizador
 
     /// minutes: nil = desactivar, 0 = al terminar la canción.
@@ -497,10 +425,6 @@ final class AudioPlayer: ObservableObject {
         let token = loadToken
         scheduleToken += 1
         node.stop()
-        remote.stop()
-        // Solo se cierra el video si lo que sigue suena en la app.
-        if showingVideo && (song.isDownloaded || song.remote?.url != nil) { YouTubeSession.shared.close() }
-        showingVideo = false
         file = nil
         isPlaying = false
         stopTicker()
@@ -512,12 +436,9 @@ final class AudioPlayer: ObservableObject {
 
         loadTask = Task {
             do {
-                if let url = LibraryStore.shared.localURL(for: song.id) {
-                    try self.open(url)
-                } else {
-                    guard self.openOnline(song) else { return }
-                }
+                let url = try await self.resolveURL(for: song)
                 guard token == self.loadToken else { return }
+                try self.open(url)
                 self.isLoading = false
                 LibraryStore.shared.markPlayed(song.id)
                 if autoplay {
@@ -535,40 +456,13 @@ final class AudioPlayer: ObservableObject {
         }
     }
 
-    /// Devuelve false si la canción no suena dentro del reproductor de Onda (va a YouTube o se saltó).
-    private func openOnline(_ song: Song) -> Bool {
-        engine.pause()
-        if let address = song.remote?.url, let url = URL(string: address) {
-            remote.stream(url)
-            return true
+    private func resolveURL(for song: Song) async throws -> URL {
+        if let local = LibraryStore.shared.localURL(for: song.id) { return local }
+        let url = try await TelegramService.shared.fetchAudioFile(for: song)
+        if UserDefaults.standard.bool(forKey: "settings.saveOnPlay") {
+            try? LibraryStore.shared.saveOffline(songId: song.id, from: url)
         }
-        isLoading = false
-        updateNowPlaying()
-        // Con la pantalla apagada no se puede mostrar video: sigue con la próxima que sí suene.
-        if UIApplication.shared.applicationState == .background {
-            if let next = queue.indices.first(where: { $0 > index && (queue[$0].isDownloaded || queue[$0].remote?.url != nil) }) {
-                index = next
-                loadCurrent(autoplay: true)
-            }
-            return false
-        }
-        showingVideo = true
-        LibraryStore.shared.markPlayed(song.id)
-        YouTubeSession.shared.show(song)
-        return false
-    }
-
-    /// Terminó el video de YouTube.
-    func videoEnded() {
-        if sleepAtTrackEnd || (index + 1 >= queue.count && repeatMode == .off) {
-            sleepAtTrackEnd = false
-            YouTubeSession.shared.close()
-        } else if repeatMode == .one {
-            YouTubeSession.shared.close()
-            loadCurrent(autoplay: true)
-        } else {
-            next()
-        }
+        return url
     }
 
     private func open(_ url: URL) throws {
@@ -633,10 +527,6 @@ final class AudioPlayer: ObservableObject {
             stopAtEnd()
             return
         }
-        if repeatMode == .one && remote.isActive {
-            loadCurrent(autoplay: true)
-            return
-        }
         if repeatMode == .one {
             currentTime = 0
             scheduleFrom(seconds: 0)
@@ -658,8 +548,6 @@ final class AudioPlayer: ObservableObject {
     private func stopAtEnd() {
         scheduleToken += 1
         node.stop()
-        remote.pause()
-        remote.seek(0)
         engine.pause()
         isPlaying = false
         stopTicker()
@@ -685,26 +573,9 @@ final class AudioPlayer: ObservableObject {
     }
 
     private func tick() {
-        if isPlaying && remote.isActive {
-            tickOnline()
-            return
-        }
         guard isPlaying, let frame = liveFrame, sampleRate > 0 else { return }
         let time = Double(frame) / sampleRate
         if time.isFinite { currentTime = min(max(0, time), duration) }
-    }
-
-    private func tickOnline() {
-        if let error = remote.error {
-            pause()
-            AppState.shared.showToast("No se pudo reproducir: \(error)", isError: true)
-            return
-        }
-        if let real = remote.duration, abs(real - duration) > 1 {
-            duration = real
-            updateNowPlaying()
-        }
-        currentTime = duration > 0 ? min(remote.time, duration) : remote.time
     }
 
     // MARK: - Ecualizador
@@ -793,6 +664,47 @@ final class AudioPlayer: ObservableObject {
         eqEnabled = savedEnabled
         eqPresetId = savedPreset
         isRestoringEQ = false
+    }
+
+    // MARK: - Ecualizador compartido entre tus dispositivos
+
+    private static func r2(_ value: Float) -> Double { (Double(value) * 100).rounded() / 100 }
+
+    /// Lo que se manda a tus otros dispositivos (mismo formato que Windows/Android).
+    var eqSyncValue: [String: Any] {
+        [
+            "on": eqEnabled,
+            "g": eqGains.map { Self.r2($0) },
+            "pre": Self.r2(preamp),
+            "p": eqPresetId ?? "",
+            "c": customPresets.map { ["id": $0.id, "name": $0.name, "g": $0.gains.map { Self.r2($0) }] as [String: Any] },
+        ]
+    }
+
+    func applySyncedEQ(_ value: [String: Any]) {
+        func numbers(_ raw: Any?) -> [Float] {
+            (raw as? [Any] ?? []).compactMap { item -> Float? in
+                if let number = item as? NSNumber { return number.floatValue }
+                return nil
+            }
+        }
+        isRestoringEQ = true
+        let gains = numbers(value["g"])
+        if gains.count == EQSettings.frequencies.count { eqGains = gains }
+        if let on = value["on"] as? Bool { eqEnabled = on }
+        if let pre = value["pre"] as? NSNumber { preamp = pre.floatValue }
+        if let preset = value["p"] as? String { eqPresetId = preset.isEmpty ? nil : preset }
+        if let custom = value["c"] as? [Any] {
+            customPresets = custom.compactMap { item -> EQPreset? in
+                guard let dict = item as? [String: Any], let id = dict["id"] as? String, !id.isEmpty else { return nil }
+                let presetGains = numbers(dict["g"])
+                guard presetGains.count == EQSettings.frequencies.count else { return nil }
+                return EQPreset(id: id, name: dict["name"] as? String ?? "Preset", gains: presetGains, isCustom: true)
+            }
+        }
+        isRestoringEQ = false
+        applyEQ()
+        persistEQ()
     }
 
     private func persistEQ() {

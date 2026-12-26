@@ -1,0 +1,1 @@
+Esta carpeta se llena sola: aquí XcodeGen crea el Info.plist de la app.

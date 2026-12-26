@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Lista de canciones (todas, por artista, por álbum…)
+// MARK: - Lista de canciones (todas, por artista, por álbum, por chat…)
 
 struct SongsListView: View {
     let title: String
@@ -41,6 +41,7 @@ struct SongsListView: View {
         if let filter { list = list.filter(filter) }
         switch currentFilter {
         case .favorites: list = list.filter { store.isFavorite($0.id) }
+        case .downloaded: list = list.filter { $0.isDownloaded }
         case .unplayed: list = list.filter { $0.playCount == 0 }
         default: break
         }
@@ -74,9 +75,6 @@ struct SongsListView: View {
                     )
                     .listRowSeparator(.hidden)
                     .padding(.vertical, 4)
-                    if currentFilter == .favorites {
-                        OfflineBar(songs: songs).listRowSeparator(.hidden)
-                    }
                 }
 
                 if sections.isEmpty {
@@ -126,6 +124,12 @@ struct SongsListView: View {
                                 Label(option.label, systemImage: option.icon).tag(option)
                             }
                         }
+                        Divider()
+                        Button {
+                            store.download(songs)
+                        } label: {
+                            Label("Descargar estas canciones", systemImage: "arrow.down.circle")
+                        }
                     } label: {
                         Image(systemName: "arrow.up.arrow.down")
                     }
@@ -160,10 +164,19 @@ struct SongsListView: View {
                 if !selecting { SongMenuItems(song: song) }
             }
             .swipeActions(edge: .trailing) {
-                Button(role: .destructive) {
-                    store.removeSong(song.id)
-                } label: {
-                    Label("Borrar", systemImage: "trash")
+                if song.isDownloaded {
+                    Button(role: .destructive) {
+                        store.removeDownload(song.id)
+                    } label: {
+                        Label("Eliminar descarga", systemImage: "trash")
+                    }
+                } else {
+                    Button {
+                        store.download(song)
+                    } label: {
+                        Label("Descargar", systemImage: "arrow.down.circle")
+                    }
+                    .tint(Theme.accent)
                 }
             }
             .swipeActions(edge: .leading) {
@@ -211,6 +224,7 @@ struct SongsListView: View {
     private var emptyTitle: String {
         switch currentFilter {
         case .favorites: return "Aún no tienes favoritas"
+        case .downloaded: return "Nada descargado"
         case .duplicates: return "Sin duplicados"
         case .unplayed: return "Ya escuchaste todo"
         case .all: return "Sin canciones"
@@ -219,10 +233,11 @@ struct SongsListView: View {
 
     private var emptyMessage: String {
         switch currentFilter {
-        case .favorites: return "Toca ♡ en cualquier canción. Se creará tu playlist «Favoritas»."
-        case .duplicates: return "No hay canciones repetidas."
+        case .favorites: return "Toca ♡ en cualquier canción. Se creará tu playlist «Favoritas» y se descargarán para escucharlas sin conexión."
+        case .downloaded: return "Descarga canciones para escucharlas sin internet."
+        case .duplicates: return "No hay canciones repetidas en tus chats."
         case .unplayed: return "Todas tus canciones ya sonaron al menos una vez."
-        case .all: return "Agrega música en Configuración › Agregar música."
+        case .all: return "Sincroniza tu chat de Telegram para ver tus canciones aquí."
         }
     }
 
@@ -316,7 +331,7 @@ struct ArtistsView: View {
         .listStyle(.plain)
         .overlay {
             if store.library.isEmpty {
-                ContentUnavailableView("Sin artistas", systemImage: "music.mic", description: Text("Aparecerán cuando agregues música."))
+                ContentUnavailableView("Sin artistas", systemImage: "music.mic", description: Text("Aparecerán cuando sincronices tu música."))
             }
         }
         .navigationTitle(selecting ? "\(selection.count) seleccionados" : "Artistas")
@@ -360,7 +375,7 @@ struct AlbumsView: View {
                 ContentUnavailableView(
                     "Sin álbumes",
                     systemImage: "square.stack",
-                    description: Text("Los álbumes aparecen cuando agregas canciones que traen esa información en sus etiquetas.")
+                    description: Text("Los álbumes aparecen cuando descargas canciones que traen esa información en sus etiquetas.")
                 )
                 .padding(.top, 80)
             } else {
@@ -457,10 +472,208 @@ struct GenresView: View {
                     }
                 }
             } footer: {
-                Text("El género se toma de las etiquetas del archivo al agregar la canción.")
+                Text("El género se toma de las etiquetas del archivo cuando descargas la canción.")
             }
         }
         .listStyle(.insetGrouped)
         .navigationTitle("Géneros")
+    }
+}
+
+// MARK: - Descargas
+
+struct DownloadsView: View {
+    @EnvironmentObject private var store: LibraryStore
+    @EnvironmentObject private var player: AudioPlayer
+    @AppStorage(Pref.saveOnPlay) private var saveOnPlay = false
+    @State private var usedSpace: Int64 = 0
+    @State private var confirmDeleteAll = false
+    @State private var selecting = false
+    @State private var selection: Set<String> = []
+
+    var body: some View {
+        let downloaded = store.downloadedSongs
+        let inProgress = store.downloadProgress.keys.compactMap { store.song($0) }.sorted { $0.title < $1.title }
+        List {
+            if !selecting {
+                Section {
+                    HStack {
+                        Label("Espacio usado", systemImage: "internaldrive")
+                        Spacer()
+                        Text(formatBytes(usedSpace)).foregroundStyle(Color.secondary)
+                    }
+                    Toggle(isOn: $saveOnPlay) {
+                        Label("Guardar al reproducir", systemImage: "arrow.down.to.line")
+                    }
+                    .tint(Theme.accent)
+                    NavigationLink {
+                        ManageContentView(kind: .downloads)
+                    } label: {
+                        Label("Eliminar por grupo o una por una", systemImage: "square.stack.3d.down.right")
+                    }
+                } footer: {
+                    Text("Las canciones descargadas se reproducen sin internet, sin Wi‑Fi ni datos móviles. También las verás en la app Archivos › Onda.")
+                }
+
+                if !inProgress.isEmpty {
+                    Section("Descargando (\(inProgress.count))") {
+                        ForEach(inProgress) { song in
+                            HStack(spacing: 12) {
+                                ArtworkView(song: song, size: 40, cornerRadius: 6)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(song.title).lineLimit(1)
+                                    ProgressView(value: store.downloadProgress[song.id] ?? 0)
+                                        .tint(Theme.accent)
+                                }
+                            }
+                        }
+                        Button("Cancelar descargas pendientes", role: .destructive) {
+                            store.cancelAllDownloads()
+                        }
+                    }
+                }
+            }
+
+            Section {
+                if downloaded.isEmpty {
+                    Text("Aún no has descargado canciones. Toca «…» en cualquier canción y elige Descargar, o usa «Descargar todo».")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.secondary)
+                } else {
+                    if !selecting {
+                        PlayShuffleButtons(
+                            onPlay: { player.play(songs: downloaded) },
+                            onShuffle: { player.play(songs: downloaded, shuffled: true) }
+                        )
+                        .listRowSeparator(.hidden)
+                    }
+                    ForEach(Array(downloaded.enumerated()), id: \.element.id) { position, song in
+                        SongRow(song: song, selected: selecting ? selection.contains(song.id) : nil)
+                            .onTapGesture {
+                                if selecting {
+                                    if selection.contains(song.id) { selection.remove(song.id) } else { selection.insert(song.id) }
+                                } else {
+                                    player.play(songs: downloaded, startAt: position)
+                                }
+                            }
+                            .contextMenu { SongMenuItems(song: song) }
+                    }
+                    .onDelete { offsets in
+                        for i in offsets { store.removeDownload(downloaded[i].id) }
+                    }
+                }
+            } header: {
+                Text("Descargadas (\(downloaded.count))")
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(selecting ? "\(selection.count) seleccionadas" : "Descargas")
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if selecting {
+                    Button("OK") {
+                        withAnimation {
+                            selecting = false
+                            selection = []
+                        }
+                    }
+                    .fontWeight(.semibold)
+                } else {
+                    Button {
+                        withAnimation { selecting = true }
+                    } label: {
+                        Image(systemName: "checkmark.circle")
+                    }
+                    .disabled(downloaded.isEmpty)
+                    Menu {
+                        Button {
+                            store.downloadAll()
+                        } label: {
+                            Label("Descargar toda la biblioteca", systemImage: "arrow.down.circle")
+                        }
+                        Button(role: .destructive) {
+                            confirmDeleteAll = true
+                        } label: {
+                            Label("Eliminar todas las descargas", systemImage: "trash")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                    }
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if selecting {
+                SongSelectionBar(songs: downloaded.filter { selection.contains($0.id) }) {
+                    withAnimation {
+                        selecting = false
+                        selection = []
+                    }
+                }
+            }
+        }
+        .confirmationDialog("¿Eliminar todas las descargas?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
+            Button("Eliminar descargas", role: .destructive) {
+                store.removeAllDownloads()
+                Task { usedSpace = await store.offlineSize() }
+            }
+        } message: {
+            Text("Las canciones seguirán en tu biblioteca y podrás volver a descargarlas desde Telegram.")
+        }
+        .task(id: downloaded.count) {
+            usedSpace = await store.offlineSize()
+        }
+    }
+}
+
+// MARK: - Chats de origen
+
+struct SourcesView: View {
+    @EnvironmentObject private var store: LibraryStore
+    @EnvironmentObject private var telegram: TelegramService
+    @EnvironmentObject private var app: AppState
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        let counts = store.countBySource()
+        List {
+            if store.sources.isEmpty {
+                EmptyStateView(
+                    icon: "paperplane",
+                    title: "Sin chats conectados",
+                    message: "Ve a Configuración › Telegram y elige el chat o canal donde guardas tus canciones.",
+                    buttonTitle: "Ir a Telegram",
+                    action: { app.openSettings(.telegram) }
+                )
+                .listRowSeparator(.hidden)
+            }
+            ForEach(store.sources) { source in
+                NavigationLink {
+                    SongsListView(title: source.title, filter: { $0.chatId == source.id })
+                } label: {
+                    HStack(spacing: 14) {
+                        ChatAvatar(chatId: source.id, title: source.title, photoFileId: source.photoFileId, isSavedMessages: source.isSavedMessages ?? (source.title == "Mensajes guardados"), size: 46)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(source.title).lineLimit(1)
+                            Text("\(source.kind) · \(songCountText(counts[source.id] ?? 0))")
+                                .font(.subheadline)
+                                .foregroundStyle(Color.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .contextMenu {
+                    Button {
+                        Task {
+                            if let url = await telegram.chatLink(for: source.id) { openURL(url) }
+                        }
+                    } label: {
+                        Label("Abrir en Telegram", systemImage: "paperplane")
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .navigationTitle("Chats de Telegram")
     }
 }

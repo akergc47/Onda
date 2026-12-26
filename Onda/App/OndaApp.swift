@@ -4,14 +4,13 @@ import SwiftUI
 struct OndaApp: App {
     @StateObject private var store = LibraryStore.shared
     @StateObject private var player = AudioPlayer.shared
+    @StateObject private var telegram = TelegramService.shared
     @StateObject private var app = AppState.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var wasInBackground = false
 
     init() {
         Pref.registerDefaults()
-        Paths.removeLegacyData()
-        WidgetPublisher.shared.start()
     }
 
     var body: some Scene {
@@ -19,9 +18,11 @@ struct OndaApp: App {
             RootView()
                 .environmentObject(store)
                 .environmentObject(player)
+                .environmentObject(telegram)
                 .environmentObject(app)
                 .modifier(AppearanceModifier())
                 .tint(Theme.accent)
+                .onAppear { telegram.startIfPossible() }
                 .task {
                     // Mientras la app está abierta, revisa cada 30 min si ya toca actualizar "Lo más escuchado".
                     while !Task.isCancelled {
@@ -29,16 +30,26 @@ struct OndaApp: App {
                         store.refreshMonthlyTopIfStale()
                     }
                 }
+                .task {
+                    // Cada 10 min trae lo que cambiaste en tus otros dispositivos.
+                    while !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 10 * 60 * 1_000_000_000)
+                        await SyncService.shared.sync(.periodic)
+                    }
+                }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { store.saveNow() }
             if phase == .background {
                 wasInBackground = true
+                // Lo que escuchaste o cambiaste se comparte con tus otros dispositivos.
+                SyncService.shared.appPaused()
             }
             if phase == .active && wasInBackground {
                 // Volviste a abrir la app: se actualiza "Lo más escuchado del mes".
                 wasInBackground = false
                 store.refreshMonthlyTop()
+                SyncService.shared.appResumed()
             }
         }
     }
@@ -51,6 +62,7 @@ extension View {
         self
             .environmentObject(LibraryStore.shared)
             .environmentObject(AudioPlayer.shared)
+            .environmentObject(TelegramService.shared)
             .environmentObject(AppState.shared)
             .modifier(AppearanceModifier())
             .tint(Theme.accent)
