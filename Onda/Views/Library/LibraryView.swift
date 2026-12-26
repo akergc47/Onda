@@ -655,7 +655,7 @@ struct PlaylistDetailView: View {
                 Button("Solo las que no tienen audio (\(missing.count))") { send(missing) }
             }
         } message: {
-            Text("Se manda un mensaje por canción con su enlace de Deezer, cada 2 segundos. Deja Onda abierta hasta que termine.")
+            Text("Se manda un mensaje por canción con su enlace de Deezer, cada segundo. Si sales de Onda sin música sonando, sigue unos segundos y continúa cuando regreses.")
         }
         .defaultChatDialog(isPresented: $askChat) { chat in
             adder.send(pendingSend, of: playlistId, to: chat)

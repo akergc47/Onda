@@ -177,7 +177,7 @@ final class LibraryAdder: ObservableObject {
         save()
     }
 
-    // MARK: - Envío (uno cada 2 s para respetar los límites de Telegram)
+    // MARK: - Envío (uno cada segundo para respetar los límites de Telegram)
 
     private func pump() {
         guard !running else { return }
@@ -185,6 +185,7 @@ final class LibraryAdder: ObservableObject {
         Task {
             var failed = 0
             while let job = queue.first {
+                holdBackground()
                 let telegram = TelegramService.shared
                 guard telegram.isReady else { break }
                 currentTitle = job.track.title
@@ -200,7 +201,7 @@ final class LibraryAdder: ObservableObject {
                     if job.playlistId == nil {
                         AppState.shared.showToast("Listo: se envió a «\(job.chatTitle)». Aparecerá en tu biblioteca cuando llegue el audio.")
                     }
-                    if !queue.isEmpty { try? await Task.sleep(nanoseconds: 2_000_000_000) }
+                    if !queue.isEmpty { try? await Task.sleep(nanoseconds: 1_000_000_000) }
                 } catch {
                     if let wait = Self.retryAfter(error) {
                         try? await Task.sleep(nanoseconds: UInt64(wait + 1) * 1_000_000_000)
@@ -215,6 +216,7 @@ final class LibraryAdder: ObservableObject {
                 }
             }
             running = false
+            releaseBackground()
             currentTitle = nil
             if queue.isEmpty {
                 if sentInRun > 1 { AppState.shared.showToast("Se enviaron \(songCountText(sentInRun)) a «\(currentChat ?? "tu chat")»") }
@@ -222,6 +224,22 @@ final class LibraryAdder: ObservableObject {
                 totalInRun = 0
             }
         }
+    }
+
+    private var background: UIBackgroundTaskIdentifier = .invalid
+
+    /// Pide a iOS unos segundos más para seguir enviando si sales de la app.
+    private func holdBackground() {
+        guard background == .invalid else { return }
+        background = UIApplication.shared.beginBackgroundTask(withName: "OndaEnvio") { [weak self] in
+            MainActor.assumeIsolated { self?.releaseBackground() }
+        }
+    }
+
+    private func releaseBackground() {
+        guard background != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(background)
+        background = .invalid
     }
 
     /// Quita ese envío (puede que ya no esté si lo detuviste mientras salía).
