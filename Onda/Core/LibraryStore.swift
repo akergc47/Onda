@@ -13,6 +13,8 @@ private struct LibraryFile: Codable {
     var excluded: [Song]?
     var plays: [PlayEvent]?
     var ignoredDuplicates: [String]?
+    /// Canciones que las versiones 2.x apartaron por no estar descargadas.
+    var missing: [Song]? = nil
 }
 
 /// Resultado del análisis de duplicados.
@@ -91,6 +93,80 @@ final class LibraryStore: ObservableObject {
         excluded = file.excluded ?? []
         plays = file.plays ?? []
         ignoredDuplicates = Set(file.ignoredDuplicates ?? [])
+        rebuildIndex()
+        recoverFromVersion2()
+    }
+
+    // MARK: - Recuperación tras las versiones 2.x
+
+    /// Una sola vez: recupera los chats y las canciones de Telegram desde las copias de respaldo.
+    private func recoverFromVersion2() {
+        let flag = "library.recovered2x"
+        guard !UserDefaults.standard.bool(forKey: flag) else { return }
+
+        func read(_ url: URL) -> LibraryFile? {
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return try? JSONDecoder().decode(LibraryFile.self, from: data)
+        }
+        let before = read(Paths.support.appendingPathComponent("library-anterior.json"))   // antes de la 2.0
+        let last2x = read(Paths.libraryFile.appendingPathExtension("2x"))                 // la última 2.x
+        guard before != nil || last2x != nil else { return }
+
+        for source in before?.sources ?? [] where !sources.contains(where: { $0.id == source.id }) {
+            sources.append(source)
+        }
+
+        var list = songs
+        var known = Set(list.map(\.id))
+        let skipped = Set(excluded.map(\.id))
+        let candidates = (last2x?.missing ?? []) + (last2x?.songs ?? []) + (before?.songs ?? [])
+        for var song in candidates where song.chatId != 0 && !known.contains(song.id) && !skipped.contains(song.id) {
+            if let name = song.localFileName,
+               !FileManager.default.fileExists(atPath: Paths.offlineDir.appendingPathComponent(name).path) {
+                song.localFileName = nil
+            }
+            known.insert(song.id)
+            list.append(song)
+        }
+        // La sesión de Telegram es nueva: los identificadores de archivo guardados ya no sirven.
+        for i in list.indices where list[i].chatId != 0 {
+            list[i].fileId = 0
+            list[i].thumbFileId = nil
+        }
+        songs = list
+        rebuildIndex()
+        relinkPlaceholders()
+        UserDefaults.standard.set(true, forKey: flag)
+        scheduleSaveAfterLaunch()
+    }
+
+    private func scheduleSaveAfterLaunch() {
+        // Se guarda en la siguiente vuelta: aquí todavía se está creando la biblioteca.
+        Task { @MainActor in LibraryStore.shared.scheduleSave() }
+    }
+
+    /// Cambia las canciones sin audio (creadas por las 2.x) por su versión de Telegram.
+    private func relinkPlaceholders() {
+        func key(_ song: Song) -> String {
+            "\(Song.normalizeTitle(song.title))|\(Song.normalizeArtist(song.artist))"
+        }
+        var real: [String: String] = [:]
+        for song in songs where song.chatId != 0 { real[key(song)] = song.id }
+        var replaced: [String: String] = [:]
+        for song in songs where song.chatId == 0 && song.localFileName == nil {
+            if let id = real[key(song)] { replaced[song.id] = id }
+        }
+        guard !replaced.isEmpty else { return }
+
+        func swap(_ ids: [String]) -> [String] {
+            var seen = Set<String>()
+            return ids.map { replaced[$0] ?? $0 }.filter { seen.insert($0).inserted }
+        }
+        for i in playlists.indices { playlists[i].songIds = swap(playlists[i].songIds) }
+        recent = swap(recent)
+        favorites = Set(favorites.map { replaced[$0] ?? $0 })
+        plays = plays.map { PlayEvent(s: replaced[$0.s] ?? $0.s, d: $0.d) }
+        songs.removeAll { replaced[$0.id] != nil }
         rebuildIndex()
     }
 
@@ -419,6 +495,7 @@ final class LibraryStore: ObservableObject {
             }
         }
         songs = list
+        relinkPlaceholders()
         scheduleSave()
         // Canciones que pediste con «Agregar a biblioteca» y ya llegaron: se acomodan en su playlist.
         if !arrived.isEmpty { LibraryAdder.shared.songsArrived(arrived) }

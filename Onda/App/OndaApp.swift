@@ -10,7 +10,16 @@ struct OndaApp: App {
     @State private var wasInBackground = false
 
     init() {
+        Self.useDeezerLinks()
         Pref.registerDefaults()
+    }
+
+    /// Una sola vez: el enlace que se manda al chat pasa a ser de Deezer (se puede cambiar en Configuración).
+    private static func useDeezerLinks() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: "discover.deezerDefault") else { return }
+        defaults.set("deezer", forKey: "discover.linkKind")
+        defaults.set(true, forKey: "discover.deezerDefault")
     }
 
     var body: some Scene {

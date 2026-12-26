@@ -11,7 +11,7 @@ struct SettingsView: View {
     @ObservedObject private var youtube = YouTubeService.shared
     @ObservedObject private var lyrics = LyricsStore.shared
     @ObservedObject private var sync = SyncService.shared
-    @AppStorage(DiscoverService.linkPref) private var linkKind = DiscoverService.LinkKind.youtube.rawValue
+    @AppStorage(DiscoverService.linkPref) private var linkKind = DiscoverService.LinkKind.deezer.rawValue
 
     @AppStorage(Pref.saveOnPlay) private var saveOnPlay = false
     @AppStorage(Pref.favoritesAutoDownload) private var favoritesAutoDownload = true

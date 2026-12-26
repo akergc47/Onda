@@ -680,6 +680,9 @@ final class TelegramService: ObservableObject {
         guard isReady else {
             throw TDError(code: 0, message: "Conecta tu cuenta de Telegram (pestaña Telegram) para reproducir canciones que aún no están descargadas.")
         }
+        guard song.chatId != 0 else {
+            throw TDError(code: 0, message: "El audio de esta canción todavía no está en tus chats de Telegram.")
+        }
         do {
             return try await downloadFile(id: song.fileId, priority: 32, progress: progress)
         } catch {

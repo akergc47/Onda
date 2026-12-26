@@ -157,7 +157,7 @@ final class LibraryAdder: ObservableObject {
                 currentTitle = job.track.title
                 currentChat = job.chatTitle
                 do {
-                    let kind = DiscoverService.LinkKind(rawValue: UserDefaults.standard.string(forKey: DiscoverService.linkPref) ?? "") ?? .youtube
+                    let kind = DiscoverService.LinkKind(rawValue: UserDefaults.standard.string(forKey: DiscoverService.linkPref) ?? "") ?? .deezer
                     let url = await DiscoverService.shared.link(for: job.track, kind: kind)
                     try await telegram.sendText(Self.message(for: job.track, url: url.absoluteString), to: job.chatId)
                     queue.removeFirst()

@@ -227,7 +227,7 @@ struct DiscoverQuickActions: View {
         }
         Button {
             Task {
-                let kind = DiscoverService.LinkKind(rawValue: UserDefaults.standard.string(forKey: DiscoverService.linkPref) ?? "") ?? .youtube
+                let kind = DiscoverService.LinkKind(rawValue: UserDefaults.standard.string(forKey: DiscoverService.linkPref) ?? "") ?? .deezer
                 let url = await DiscoverService.shared.link(for: track, kind: kind)
                 UIPasteboard.general.string = "\(track.title) — \(track.artist)\n\(url.absoluteString)"
                 AppState.shared.showToast("Enlace copiado")
@@ -468,7 +468,7 @@ struct DiscoverTrackSheet: View {
                         }
                         actionButton("Copiar enlace", icon: "link", tint: .gray) {
                             Task {
-                                let kind = DiscoverService.LinkKind(rawValue: UserDefaults.standard.string(forKey: DiscoverService.linkPref) ?? "") ?? .youtube
+                                let kind = DiscoverService.LinkKind(rawValue: UserDefaults.standard.string(forKey: DiscoverService.linkPref) ?? "") ?? .deezer
                                 let url = await DiscoverService.shared.link(for: track, kind: kind)
                                 UIPasteboard.general.string = "\(track.title) — \(track.artist)\n\(url.absoluteString)"
                                 AppState.shared.showToast("Enlace copiado")

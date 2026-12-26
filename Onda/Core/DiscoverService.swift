@@ -379,6 +379,7 @@ final class DiscoverService: ObservableObject {
                 : "https://music.youtube.com/search?q=\(encoded)")!
         case .deezer:
             if track.source == .deezer, let link = track.link, let url = URL(string: link) { return url }
+            if let url = await Self.deezerTrackLink(title: track.title, artist: track.artist) { return url }
             return URL(string: "https://www.deezer.com/search/\(encoded)")!
         case .spotify:
             if track.source == .spotify, let link = track.link, let url = URL(string: link) { return url }
@@ -387,6 +388,24 @@ final class DiscoverService: ObservableObject {
             if track.source == .apple, let link = track.link, let url = URL(string: link) { return url }
             return URL(string: "https://music.apple.com/\(region)/search?term=\(encoded)")!
         }
+    }
+
+    /// Enlace exacto en Deezer de una canción que viene de otro servicio.
+    private nonisolated static func deezerTrackLink(title: String, artist: String) async -> URL? {
+        struct Hit: Decodable {
+            struct Artist: Decodable { let name: String }
+            let title: String
+            let link: String
+            let artist: Artist
+        }
+        let query = [URLQueryItem(name: "q", value: "\(artist) \(title)"), URLQueryItem(name: "limit", value: "10")]
+        guard let hits: [Hit] = try? await deezerList(path: "/search", items: query) else { return nil }
+        let wantedTitle = Song.normalizeTitle(title)
+        let wantedArtist = Song.normalizeArtist(artist)
+        let found = hits.first {
+            Song.normalizeTitle($0.title) == wantedTitle && Song.normalizeArtist($0.artist.name) == wantedArtist
+        }
+        return found.flatMap { URL(string: $0.link) }
     }
 
     // MARK: Tu género
