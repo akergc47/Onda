@@ -18,6 +18,8 @@ final class LibraryAdder: ObservableObject {
         let chatId: Int64
         let chatTitle: String
         let playlistId: UUID?
+        /// Envíos de playlist: el enlace siempre es de Deezer.
+        var deezer: Bool? = nil
     }
 
     struct PendingItem: Codable {
@@ -144,7 +146,38 @@ final class LibraryAdder: ObservableObject {
         return (already, toSend)
     }
 
-    // MARK: - Envío (uno cada 2.5 s para respetar los límites de Telegram)
+    // MARK: - Enviar una playlist de tu biblioteca
+
+    /// Un mensaje por canción, con su enlace de Deezer.
+    func send(_ songs: [Song], of playlistId: UUID, to chat: SourceChat) {
+        var queued = Set(queue.filter { $0.chatId == chat.id }.map(\.track.id))
+        var added = 0
+        for song in songs where queued.insert("song-\(song.id)").inserted {
+            let artist = song.artist == Song.unknownArtist ? "" : song.artist
+            let track = DiscoverTrack(id: "song-\(song.id)", source: .apple, title: song.title, artist: artist)
+            queue.append(Job(track: track, chatId: chat.id, chatTitle: chat.title, playlistId: playlistId, deezer: true))
+            added += 1
+        }
+        guard added > 0 else {
+            AppState.shared.showToast("Esas canciones ya están por enviarse")
+            return
+        }
+        totalInRun += added
+        save()
+        AppState.shared.showToast("Enviando \(songCountText(added)) a «\(chat.title)»…")
+        pump()
+    }
+
+    /// Detiene lo que falta por enviar.
+    func cancelSending() {
+        queue = []
+        sentInRun = 0
+        totalInRun = 0
+        currentTitle = nil
+        save()
+    }
+
+    // MARK: - Envío (uno cada 2 s para respetar los límites de Telegram)
 
     private func pump() {
         guard !running else { return }
@@ -157,22 +190,23 @@ final class LibraryAdder: ObservableObject {
                 currentTitle = job.track.title
                 currentChat = job.chatTitle
                 do {
-                    let kind = DiscoverService.LinkKind(rawValue: UserDefaults.standard.string(forKey: DiscoverService.linkPref) ?? "") ?? .deezer
+                    let preferred = DiscoverService.LinkKind(rawValue: UserDefaults.standard.string(forKey: DiscoverService.linkPref) ?? "") ?? .deezer
+                    let kind = job.deezer == true ? DiscoverService.LinkKind.deezer : preferred
                     let url = await DiscoverService.shared.link(for: job.track, kind: kind)
                     try await telegram.sendText(Self.message(for: job.track, url: url.absoluteString), to: job.chatId)
-                    queue.removeFirst()
+                    drop(job)
                     sentInRun += 1
                     save()
                     if job.playlistId == nil {
                         AppState.shared.showToast("Listo: se envió a «\(job.chatTitle)». Aparecerá en tu biblioteca cuando llegue el audio.")
                     }
-                    if !queue.isEmpty { try? await Task.sleep(nanoseconds: 2_500_000_000) }
+                    if !queue.isEmpty { try? await Task.sleep(nanoseconds: 2_000_000_000) }
                 } catch {
                     if let wait = Self.retryAfter(error) {
                         try? await Task.sleep(nanoseconds: UInt64(wait + 1) * 1_000_000_000)
                         continue
                     }
-                    queue.removeFirst()
+                    drop(job)
                     failed += 1
                     save()
                     if job.playlistId == nil || failed == 1 {
@@ -187,6 +221,13 @@ final class LibraryAdder: ObservableObject {
                 sentInRun = 0
                 totalInRun = 0
             }
+        }
+    }
+
+    /// Quita ese envío (puede que ya no esté si lo detuviste mientras salía).
+    private func drop(_ job: Job) {
+        if let i = queue.firstIndex(where: { $0.track.id == job.track.id && $0.chatId == job.chatId && $0.playlistId == job.playlistId }) {
+            queue.remove(at: i)
         }
     }
 
