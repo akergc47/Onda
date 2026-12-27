@@ -30,6 +30,10 @@ struct SongsListView: View {
         )
     }
 
+    private var filterBinding: Binding<SongFilter> {
+        Binding(get: { currentFilter }, set: { activeFilter = $0 })
+    }
+
     private var baseSongs: [Song] {
         if currentFilter == .duplicates {
             let ids = store.duplicateSongIds
@@ -52,14 +56,6 @@ struct SongsListView: View {
         let songs = sort.sort(baseSongs.filter { $0.matches(query) })
         let sections = makeSections(songs)
         List {
-            if showsFilters {
-                FilterChips(selected: currentFilter, duplicateCount: store.duplicateGroups.count) { newFilter in
-                    withAnimation(.easeInOut(duration: 0.2)) { activeFilter = newFilter }
-                }
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-            }
-
             if songs.isEmpty {
                 EmptyStateView(
                     icon: query.isEmpty ? currentFilter.icon : "magnifyingglass",
@@ -103,7 +99,7 @@ struct SongsListView: View {
         }
         .listStyle(.plain)
         .navigationTitle(selecting ? "\(selection.count) seleccionadas" : title)
-        .navigationBarTitleDisplayMode(selecting ? .inline : .automatic)
+        .navigationBarTitleDisplayMode(selecting ? .inline : .large)
         .searchable(text: $query, prompt: "Buscar canciones")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -119,6 +115,14 @@ struct SongsListView: View {
                         .fontWeight(.semibold)
                 } else {
                     Menu {
+                        if showsFilters {
+                            Picker("Mostrar", selection: filterBinding) {
+                                ForEach(SongFilter.allCases, id: \.self) { option in
+                                    Label(option.label, systemImage: option.icon).tag(option)
+                                }
+                            }
+                            Divider()
+                        }
                         Picker("Ordenar por", selection: sortBinding) {
                             ForEach(SongSort.allCases) { option in
                                 Label(option.label, systemImage: option.icon).tag(option)
@@ -131,12 +135,21 @@ struct SongsListView: View {
                             Label("Descargar estas canciones", systemImage: "arrow.down.circle")
                         }
                     } label: {
-                        Image(systemName: "arrow.up.arrow.down")
+                        Image(systemName: "line.3.horizontal.decrease")
                     }
-                    Button {
-                        withAnimation { selecting = true }
+                    Menu {
+                        Button {
+                            withAnimation { selecting = true }
+                        } label: {
+                            Label("Seleccionar", systemImage: "checkmark.circle")
+                        }
+                        Button {
+                            store.download(songs)
+                        } label: {
+                            Label("Descargar estas canciones", systemImage: "arrow.down.circle")
+                        }
                     } label: {
-                        Image(systemName: "checkmark.circle")
+                        Image(systemName: "ellipsis")
                     }
                     .disabled(songs.isEmpty)
                 }
@@ -496,25 +509,6 @@ struct DownloadsView: View {
         let inProgress = store.downloadProgress.keys.compactMap { store.song($0) }.sorted { $0.title < $1.title }
         List {
             if !selecting {
-                Section {
-                    HStack {
-                        Label("Espacio usado", systemImage: "internaldrive")
-                        Spacer()
-                        Text(formatBytes(usedSpace)).foregroundStyle(Color.secondary)
-                    }
-                    Toggle(isOn: $saveOnPlay) {
-                        Label("Guardar al reproducir", systemImage: "arrow.down.to.line")
-                    }
-                    .tint(Theme.accent)
-                    NavigationLink {
-                        ManageContentView(kind: .downloads)
-                    } label: {
-                        Label("Eliminar por grupo o una por una", systemImage: "square.stack.3d.down.right")
-                    }
-                } footer: {
-                    Text("Las canciones descargadas se reproducen sin internet, sin Wi‑Fi ni datos móviles. También las verás en la app Archivos › Onda.")
-                }
-
                 if !inProgress.isEmpty {
                     Section("Descargando (\(inProgress.count))") {
                         ForEach(inProgress) { song in
@@ -562,11 +556,31 @@ struct DownloadsView: View {
                         for i in offsets { store.removeDownload(downloaded[i].id) }
                     }
                 }
-            } header: {
-                Text("Descargadas (\(downloaded.count))")
             }
+
+            if !selecting {
+                Section {
+                    HStack {
+                        Label("Espacio usado", systemImage: "internaldrive")
+                        Spacer()
+                        Text(formatBytes(usedSpace)).foregroundStyle(Color.secondary)
+                    }
+                    Toggle(isOn: $saveOnPlay) {
+                        Label("Guardar al reproducir", systemImage: "arrow.down.to.line")
+                    }
+                    .tint(Theme.accent)
+                    NavigationLink {
+                        ManageContentView(kind: .downloads)
+                    } label: {
+                        Label("Eliminar por grupo o una por una", systemImage: "square.stack.3d.down.right")
+                    }
+                } footer: {
+                    Text("Las canciones descargadas se reproducen sin internet, sin Wi‑Fi ni datos móviles. También las verás en la app Archivos › Onda.")
+                }
+            }
+
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .navigationTitle(selecting ? "\(selection.count) seleccionadas" : "Descargas")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {

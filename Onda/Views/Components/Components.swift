@@ -118,7 +118,7 @@ struct SongRow: View {
                 SelectionCircle(selected: selected)
             }
             if showArtwork {
-                let side: CGFloat = compact ? 40 : 50
+                let side: CGFloat = compact ? 40 : 48
                 ArtworkView(song: song, size: side, cornerRadius: compact ? 5 : 6)
                     .overlay {
                         if isCurrent {
@@ -138,26 +138,21 @@ struct SongRow: View {
                     .font(compact ? .subheadline : .body)
                     .foregroundStyle(isCurrent ? Theme.accent : Color.primary)
                     .lineLimit(1)
-                HStack(spacing: 4) {
-                    if store.isFavorite(song.id) {
-                        Image(systemName: "heart.fill")
-                            .font(.caption2)
-                            .foregroundStyle(Theme.accent)
-                    }
-                    if song.isDownloaded {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .font(.caption2)
-                            .foregroundStyle(Color.secondary)
-                    }
-                    Text(song.artist)
-                        .font(compact ? .caption : .subheadline)
-                        .foregroundStyle(Color.secondary)
-                        .lineLimit(1)
-                }
+                Text(song.artist)
+                    .font(compact ? .caption : .subheadline)
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(1)
             }
+            // La línea separadora empieza donde empieza el título.
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer(minLength: 6)
             if let progress = store.downloadProgress[song.id] {
                 DownloadRing(progress: progress)
+            } else if song.isDownloaded {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.body)
+                    .foregroundStyle(Color.secondary.opacity(0.7))
+                    .accessibilityLabel("Descargada")
             }
             if selected == nil {
                 Menu {
@@ -173,6 +168,15 @@ struct SongRow: View {
         }
         .padding(.vertical, compact ? 0 : 2)
         .contentShape(Rectangle())
+        .overlay(alignment: .leading) {
+            if selected == nil, store.isFavorite(song.id) {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color.yellow)
+                    .offset(x: -15)
+                    .accessibilityLabel("Favorita")
+            }
+        }
     }
 }
 
@@ -326,10 +330,12 @@ struct MiniPlayerBar: View {
 // MARK: - Botones
 
 struct PillButtonStyle: ButtonStyle {
+    var tint: Color = Theme.accent
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline)
-            .foregroundStyle(Theme.accent)
+            .foregroundStyle(tint)
             .padding(.vertical, 13)
             .background(Color(.secondarySystemFill), in: Capsule())
             .opacity(configuration.isPressed ? 0.6 : 1)
@@ -374,7 +380,7 @@ struct PlayShuffleButtons: View {
                 Label("Aleatorio", systemImage: "shuffle").frame(maxWidth: .infinity)
             }
         }
-        .buttonStyle(PillButtonStyle())
+        .buttonStyle(PillButtonStyle(tint: Color.primary))
     }
 }
 

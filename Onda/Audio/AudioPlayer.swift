@@ -39,6 +39,12 @@ final class AudioPlayer: ObservableObject {
     @Published private(set) var shuffle = false
     @Published private(set) var repeatMode: RepeatMode = .off
 
+    /// «∞»: cuando se acaba la cola, sigue con canciones parecidas de tu biblioteca.
+    @Published private(set) var autoplaySimilar = UserDefaults.standard.bool(forKey: "player.autoplay")
+    /// Transición suave: baja el volumen al terminar una canción y lo sube al empezar la siguiente.
+    @Published private(set) var smoothTransition = UserDefaults.standard.bool(forKey: "player.transition")
+    private var autoAdded = Set<String>()
+
     // Temporizador para dormir
     @Published private(set) var sleepTimerEnd: Date?
     @Published private(set) var sleepAtTrackEnd = false
@@ -395,6 +401,78 @@ final class AudioPlayer: ObservableObject {
         queue = Array(queue[...index]) + upcoming
     }
 
+    // MARK: - Autoplay, estación y transiciones
+
+    func toggleAutoplaySimilar() {
+        autoplaySimilar.toggle()
+        UserDefaults.standard.set(autoplaySimilar, forKey: "player.autoplay")
+        if autoplaySimilar {
+            fillAutoplay()
+        } else if queue.indices.contains(index) {
+            queue = Array(queue[...index]) + upNext.filter { !autoAdded.contains($0.id) }
+            autoAdded = []
+        }
+    }
+
+    private func fillAutoplay() {
+        guard autoplaySimilar, repeatMode == .off, let now = current, upNext.count < 3 else { return }
+        let more = similar(to: now, excluding: Set(queue.map(\.id)), limit: 20)
+        queue.append(contentsOf: more)
+        autoAdded.formUnion(more.map(\.id))
+    }
+
+    /// Canciones parecidas que sí se pueden reproducir: del mismo artista, luego del mismo género y luego al azar.
+    private func similar(to song: Song, excluding: Set<String>, limit: Int) -> [Song] {
+        let online = TelegramService.shared.isReady
+        let pool = LibraryStore.shared.library.filter {
+            !excluding.contains($0.id) && ($0.isDownloaded || (online && $0.chatId != 0))
+        }.shuffled()
+        let artist = matchKey(song.artistList.first ?? song.artist)
+        let genre = matchKey(song.genre ?? "")
+        func score(_ other: Song) -> Int {
+            if matchKey(other.artistList.first ?? other.artist) == artist { return 0 }
+            if !genre.isEmpty, matchKey(other.genre ?? "") == genre { return 1 }
+            return 2
+        }
+        let ranked = pool.enumerated().map { (score($0.element), $0.offset, $0.element) }
+            .sorted { ($0.0, $0.1) < ($1.0, $1.1) }
+        return ranked.prefix(limit).map { $0.2 }
+    }
+
+    /// «Crear estación»: la canción actual seguida de parecidas.
+    func startStation(from song: Song) {
+        let list = similar(to: song, excluding: [song.id], limit: 40)
+        guard !list.isEmpty else {
+            AppState.shared.showToast("No hay canciones parecidas en tu biblioteca")
+            return
+        }
+        if current?.id == song.id {
+            queue = [song] + list
+            index = 0
+            originalQueue = queue
+        } else {
+            shuffle = false
+            play(songs: [song] + list)
+        }
+        AppState.shared.showToast("Estación creada a partir de «\(song.title)»")
+    }
+
+    func toggleSmoothTransition() {
+        smoothTransition.toggle()
+        UserDefaults.standard.set(smoothTransition, forKey: "player.transition")
+        if !smoothTransition { engine.mainMixerNode.outputVolume = 1 }
+    }
+
+    private func applyTransition(at time: Double) {
+        guard smoothTransition, duration > 12 else {
+            engine.mainMixerNode.outputVolume = 1
+            return
+        }
+        let fadeIn = min(1, 0.15 + time / 2)
+        let fadeOut = min(1, max(0, (duration - time) / 4))
+        engine.mainMixerNode.outputVolume = Float(min(fadeIn, fadeOut))
+    }
+
     // MARK: - Temporizador
 
     /// minutes: nil = desactivar, 0 = al terminar la canción.
@@ -431,6 +509,8 @@ final class AudioPlayer: ObservableObject {
         isPlaying = false
         stopTicker()
         isLoading = true
+        fillAutoplay()
+        engine.mainMixerNode.outputVolume = smoothTransition ? 0.15 : 1
         currentTime = 0
         duration = song.duration
         updateNowPlaying()
@@ -577,7 +657,10 @@ final class AudioPlayer: ObservableObject {
     private func tick() {
         guard isPlaying, let frame = liveFrame, sampleRate > 0 else { return }
         let time = Double(frame) / sampleRate
-        if time.isFinite { currentTime = min(max(0, time), duration) }
+        if time.isFinite {
+            currentTime = min(max(0, time), duration)
+            applyTransition(at: currentTime)
+        }
     }
 
     // MARK: - Ecualizador

@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import Combine
 import MediaPlayer
 
 struct NowPlayingView: View {
@@ -16,6 +17,10 @@ struct NowPlayingView: View {
     @State private var showEqualizer = false
     @State private var showLyrics = false
     @State private var playlistSong: Song? = nil
+    @State private var controlsHidden = false
+    @State private var related: RelatedSongs? = nil
+    @State private var credits: Song? = nil
+    @State private var outputName: String? = nil
 
     var body: some View {
         ZStack {
@@ -23,7 +28,9 @@ struct NowPlayingView: View {
                 .ignoresSafeArea()
 
             if let song = player.current {
-                if showLyrics && lyricsEnabled {
+                if showQueue {
+                    queueLayout(song)
+                } else if showLyrics && lyricsEnabled {
                     lyricsLayout(song)
                 } else {
                     standardLayout(song)
@@ -42,7 +49,12 @@ struct NowPlayingView: View {
         .environment(\.colorScheme, .dark)
         .presentationDragIndicator(.hidden)
         .task(id: player.current?.id) { await refreshBackground() }
-        .sheet(isPresented: $showQueue) { QueueView().withAppEnvironment() }
+        .sheet(item: $related) { RelatedSongsSheet(related: $0).withAppEnvironment() }
+        .sheet(item: $credits) { CreditsSheet(song: $0).withAppEnvironment() }
+        .onAppear { updateOutput() }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: DispatchQueue.main)) { _ in
+            updateOutput()
+        }
         .sheet(isPresented: $showEqualizer) { EqualizerView().withAppEnvironment() }
         .sheet(item: $playlistSong) { song in
             AddToPlaylistSheet(songs: [song]).withAppEnvironment()
@@ -96,6 +108,38 @@ struct NowPlayingView: View {
         .padding(.horizontal, 28)
     }
 
+    private func queueLayout(_ song: Song) -> some View {
+        VStack(spacing: 0) {
+            grabber
+            HStack(spacing: 12) {
+                ArtworkView(song: song, size: 68, cornerRadius: 8)
+                    .matchedGeometryEffect(id: "artwork", in: artworkSpace)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(song.title).font(.headline).lineLimit(1)
+                    Text(song.artist).font(.subheadline)
+                        .foregroundStyle(Color(red: 0.45, green: 0.68, blue: 1))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                favoriteButton(song)
+                songMenu(song)
+            }
+            .padding(.top, 14)
+            QueuePanel(controlsHidden: $controlsHidden)
+            if !controlsHidden {
+                VStack(spacing: 0) {
+                    progressBar.padding(.top, 4)
+                    controls.padding(.top, 14)
+                    volumeRow.padding(.top, 16)
+                    bottomBar.padding(.top, 14).padding(.bottom, 8)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 24)
+        .onDisappear { controlsHidden = false }
+    }
+
     private var grabber: some View {
         Capsule()
             .fill(Color.white.opacity(0.35))
@@ -135,21 +179,68 @@ struct NowPlayingView: View {
         return Button {
             store.toggleFavorite(song)
         } label: {
-            Image(systemName: favorite ? "heart.fill" : "heart")
-                .font(.headline)
-                .foregroundStyle(favorite ? Theme.accent : Color.white)
+            Image(systemName: favorite ? "star.fill" : "star")
+                .font(.title3)
                 .frame(width: 34, height: 34)
-                .background(Color.white.opacity(0.16), in: Circle())
+                .contentShape(Rectangle())
                 .symbolEffect(.bounce, value: favorite)
         }
         .buttonStyle(PressScaleStyle())
         .sensoryFeedback(.success, trigger: favorite)
+        .accessibilityLabel(favorite ? "Quitar de Favoritas" : "Agregar a Favoritas")
     }
 
     private func songMenu(_ song: Song) -> some View {
-        Menu {
-            SongMenuItems(song: song, onAddToPlaylist: { playlistSong = $0 })
+        let favorite = store.isFavorite(song.id)
+        return Menu {
+            ControlGroup {
+                Button {
+                    store.toggleFavorite(song)
+                } label: {
+                    Label(favorite ? "Quitar de Favoritas" : "Favorita", systemImage: favorite ? "star.slash" : "star")
+                }
+                ShareLink(item: "🎵 \(song.title) — \(song.artist)") {
+                    Label("Compartir", systemImage: "square.and.arrow.up")
+                }
+            }
+            Button {
+                playlistSong = song
+            } label: {
+                Label("Agregar a playlist", systemImage: "text.badge.plus")
+            }
+            Button {
+                player.startStation(from: song)
+            } label: {
+                Label("Crear estación", systemImage: "dot.radiowaves.left.and.right")
+            }
             Divider()
+            if let album = song.album, !album.isEmpty {
+                Button {
+                    let key = matchKey(album)
+                    related = RelatedSongs(title: album, songs: store.library.filter { matchKey($0.album ?? "") == key })
+                } label: {
+                    Label("Ir al álbum", systemImage: "square.stack")
+                    Text(album)
+                }
+            }
+            Button {
+                let artist = song.artistList.first ?? song.artist
+                let key = matchKey(artist)
+                related = RelatedSongs(title: artist, songs: store.library.filter { $0.artistList.contains { matchKey($0) == key } })
+            } label: {
+                Label("Ir al artista", systemImage: "music.mic")
+                Text(song.artist)
+            }
+            Button {
+                credits = song
+            } label: {
+                Label("Ver créditos", systemImage: "info.circle")
+            }
+            Button {
+                showEqualizer = true
+            } label: {
+                Label("Ecualizador", systemImage: "slider.vertical.3")
+            }
             Menu {
                 Button("15 minutos") { player.setSleepTimer(minutes: 15) }
                 Button("30 minutos") { player.setSleepTimer(minutes: 30) }
@@ -162,12 +253,31 @@ struct NowPlayingView: View {
             } label: {
                 Label(sleepLabel, systemImage: player.hasSleepTimer ? "moon.zzz.fill" : "moon.zzz")
             }
+            Divider()
+            if song.isDownloaded {
+                Button {
+                    store.removeDownload(song.id)
+                } label: {
+                    Label("Eliminar descarga", systemImage: "xmark.circle")
+                }
+            } else if !store.isDownloading(song.id) {
+                Button {
+                    store.download(song)
+                } label: {
+                    Label("Descargar", systemImage: "arrow.down.circle")
+                }
+            }
+            Button(role: .destructive) {
+                store.removeSong(song.id)
+            } label: {
+                Label("Eliminar de la biblioteca", systemImage: "trash")
+            }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.headline)
+                .font(.title3)
                 .foregroundStyle(Color.white)
                 .frame(width: 34, height: 34)
-                .background(Color.white.opacity(0.16), in: Circle())
+                .contentShape(Rectangle())
         }
     }
 
@@ -244,50 +354,62 @@ struct NowPlayingView: View {
     // MARK: Barra inferior
 
     private var bottomBar: some View {
-        HStack(spacing: 0) {
+        HStack(alignment: .top, spacing: 0) {
             if lyricsEnabled {
                 Button {
-                    withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) { showLyrics.toggle() }
+                    withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
+                        showLyrics = showQueue ? true : !showLyrics
+                        showQueue = false
+                    }
                 } label: {
-                    Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
-                        .foregroundStyle(showLyrics ? Theme.accent : Color.white.opacity(0.7))
+                    Image(systemName: showLyrics && !showQueue ? "quote.bubble.fill" : "quote.bubble")
+                        .foregroundStyle(showLyrics && !showQueue ? Theme.accent : Color.white.opacity(0.75))
                         .frame(maxWidth: .infinity, minHeight: 36)
                 }
             }
-            Button {
-                player.toggleShuffle()
-            } label: {
-                Image(systemName: "shuffle")
-                    .foregroundStyle(player.shuffle ? Theme.accent : Color.white.opacity(0.7))
-                    .frame(maxWidth: .infinity, minHeight: 36)
+            VStack(spacing: 2) {
+                RoutePickerButton()
+                    .frame(width: 34, height: 34)
+                if let outputName {
+                    Text(outputName)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.white.opacity(0.7))
+                        .lineLimit(1)
+                }
             }
-            RoutePickerButton()
-                .frame(width: 34, height: 34)
-                .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity)
             Button {
-                player.cycleRepeat()
-            } label: {
-                Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
-                    .foregroundStyle(player.repeatMode == .off ? Color.white.opacity(0.7) : Theme.accent)
-                    .frame(maxWidth: .infinity, minHeight: 36)
-            }
-            Button {
-                showEqualizer = true
-            } label: {
-                Image(systemName: "slider.vertical.3")
-                    .foregroundStyle(player.eqEnabled ? Theme.accent : Color.white.opacity(0.7))
-                    .frame(maxWidth: .infinity, minHeight: 36)
-            }
-            Button {
-                showQueue = true
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
+                    showQueue.toggle()
+                    showLyrics = false
+                }
             } label: {
                 Image(systemName: "list.bullet")
-                    .foregroundStyle(Color.white.opacity(0.7))
-                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .foregroundStyle(showQueue ? Color.black : Color.white.opacity(0.75))
+                    .frame(width: 36, height: 36)
+                    .background(showQueue ? Color.white : Color.clear, in: Circle())
+                    .overlay(alignment: .topTrailing) {
+                        if !showQueue && player.shuffle {
+                            Image(systemName: "shuffle")
+                                .font(.system(size: 9, weight: .bold))
+                                .padding(3)
+                                .background(Color.white.opacity(0.22), in: Circle())
+                                .offset(x: 6, y: -4)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
             }
+            .accessibilityLabel("Cola")
         }
         .font(.title3)
         .buttonStyle(PressScaleStyle())
+    }
+
+    /// Nombre de la bocina o audífonos conectados.
+    private func updateOutput() {
+        let output = AVAudioSession.sharedInstance().currentRoute.outputs.first
+        let builtIn: [AVAudioSession.Port] = [.builtInSpeaker, .builtInReceiver]
+        outputName = output.flatMap { builtIn.contains($0.portType) ? nil : $0.portName }
     }
 
     // MARK: Fondo con los colores de la portada
@@ -342,66 +464,6 @@ struct SystemVolumeSlider: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: MPVolumeView, context: Context) {}
-}
-
-// MARK: - Cola de reproducción
-
-struct QueueView: View {
-    @EnvironmentObject private var player: AudioPlayer
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        let upcoming = player.upNext
-        NavigationStack {
-            List {
-                if let current = player.current {
-                    Section("Reproduciendo ahora") {
-                        SongRow(song: current)
-                    }
-                }
-                Section {
-                    if upcoming.isEmpty {
-                        Text("No hay más canciones en la cola.")
-                            .foregroundStyle(Color.secondary)
-                    }
-                    ForEach(Array(upcoming.enumerated()), id: \.offset) { offset, song in
-                        SongRow(song: song)
-                            .onTapGesture { player.jumpToUpNext(offset) }
-                    }
-                    .onDelete { player.removeFromUpNext(at: $0) }
-                    .onMove { player.moveUpNext(from: $0, to: $1) }
-                } header: {
-                    HStack {
-                        Text("A continuación")
-                        Spacer()
-                        Button {
-                            player.toggleShuffle()
-                        } label: {
-                            Image(systemName: "shuffle")
-                                .foregroundStyle(player.shuffle ? Theme.accent : Color.secondary)
-                        }
-                        Button {
-                            player.cycleRepeat()
-                        } label: {
-                            Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
-                                .foregroundStyle(player.repeatMode == .off ? Color.secondary : Theme.accent)
-                        }
-                        .padding(.leading, 12)
-                    }
-                    .font(.body)
-                }
-            }
-            .listStyle(.insetGrouped)
-            .navigationTitle("Cola")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { EditButton() }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("OK") { dismiss() }.fontWeight(.semibold)
-                }
-            }
-        }
-    }
 }
 
 /// Barra de progreso del reproductor: es la única parte que se actualiza varias veces por segundo.
