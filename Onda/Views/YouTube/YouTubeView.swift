@@ -369,6 +369,7 @@ struct YouTubePlayerSheet: View {
                             Text("Ya está en tu biblioteca").font(.headline)
                             ForEach(matches.prefix(3)) { song in
                                 SongRow(song: song)
+                                    .contextMenu { SongMenuItems(song: song) }
                                     .onTapGesture {
                                         player.play(songs: [song])
                                         dismiss()

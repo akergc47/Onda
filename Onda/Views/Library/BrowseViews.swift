@@ -339,6 +339,7 @@ struct ArtistsView: View {
                         }
                     }
                 }
+                .sendMenu(artist.songs)
             }
         }
         .listStyle(.plain)
@@ -411,6 +412,7 @@ struct AlbumsView: View {
                                 albumCard(album)
                             }
                             .buttonStyle(.plain)
+                            .sendMenu(album.songs)
                         }
                     }
                 }
@@ -483,6 +485,7 @@ struct GenresView: View {
                             }
                         }
                     }
+                    .sendMenu(genre.songs)
                 }
             } footer: {
                 Text("El género se toma de las etiquetas del archivo cuando descargas la canción.")

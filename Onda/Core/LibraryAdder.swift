@@ -149,7 +149,7 @@ final class LibraryAdder: ObservableObject {
     // MARK: - Enviar una playlist de tu biblioteca
 
     /// Un mensaje por canción, con su enlace de Deezer.
-    func send(_ songs: [Song], of playlistId: UUID, to chat: SourceChat) {
+    func send(_ songs: [Song], of playlistId: UUID?, to chat: SourceChat) {
         var queued = Set(queue.filter { $0.chatId == chat.id }.map(\.track.id))
         var added = 0
         for song in songs where queued.insert("song-\(song.id)").inserted {
@@ -166,6 +166,39 @@ final class LibraryAdder: ObservableObject {
         save()
         AppState.shared.showToast("Enviando \(songCountText(added)) a «\(chat.title)»…")
         pump()
+    }
+
+    /// Envía desde cualquier menú: si aún no hay chat predeterminado, lo pregunta ahí mismo.
+    func sendFromAnywhere(_ songs: [Song]) {
+        guard !songs.isEmpty else { return }
+        // En grupos no sale un aviso por cada canción, solo el del final.
+        let group: UUID? = songs.count > 1 ? UUID() : nil
+        switch resolveChat() {
+        case .ready(let chat):
+            send(songs, of: group, to: chat)
+        case .needsChoice:
+            let alert = UIAlertController(
+                title: "¿A qué chat se mandan los enlaces?",
+                message: "Será tu chat predeterminado. Puedes cambiarlo en Configuración.",
+                preferredStyle: .alert
+            )
+            for source in LibraryStore.shared.sources {
+                alert.addAction(UIAlertAction(title: source.title, style: .default) { _ in
+                    MainActor.assumeIsolated {
+                        LibraryStore.shared.setDefaultChat(source.id)
+                        LibraryAdder.shared.send(songs, of: group, to: source)
+                    }
+                })
+            }
+            alert.addAction(UIAlertAction(title: "Cancelar", style: .cancel))
+            var top = UIApplication.shared.connectedScenes
+                .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+                .first?.rootViewController
+            while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
+            top?.present(alert, animated: true)
+        case .unavailable:
+            break
+        }
     }
 
     /// Detiene lo que falta por enviar.

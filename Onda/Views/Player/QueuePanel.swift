@@ -82,6 +82,7 @@ struct QueuePanel: View {
                         }
                     }
                     .contextMenu {
+                        SendToTelegramButtons(songs: [item.song])
                         Button(role: .destructive) {
                             withAnimation { player.removeFromUpNext(at: IndexSet(integer: item.offset)) }
                         } label: {
@@ -190,6 +191,7 @@ struct RelatedSongsSheet: View {
                 ForEach(Array(related.songs.enumerated()), id: \.element.id) { position, song in
                     SongRow(song: song)
                         .onTapGesture { player.play(songs: related.songs, startAt: position) }
+                        .contextMenu { SongMenuItems(song: song) }
                 }
             }
             .listStyle(.plain)

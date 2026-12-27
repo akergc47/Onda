@@ -68,6 +68,7 @@ struct NowPlayingView: View {
             grabber
             Spacer(minLength: 16)
             ArtworkView(song: song, cornerRadius: 14)
+                .sendMenu([song])
                 .matchedGeometryEffect(id: "artwork", in: artworkSpace)
                 .shadow(color: Color.black.opacity(0.45), radius: 26, y: 14)
                 .scaleEffect(player.isPlaying || player.isLoading ? 1 : 0.82)
@@ -88,6 +89,7 @@ struct NowPlayingView: View {
             grabber
             HStack(spacing: 12) {
                 ArtworkView(song: song, size: 58, cornerRadius: 8)
+                    .sendMenu([song])
                     .matchedGeometryEffect(id: "artwork", in: artworkSpace)
                     .shadow(color: Color.black.opacity(0.35), radius: 8, y: 4)
                 VStack(alignment: .leading, spacing: 3) {
@@ -113,6 +115,7 @@ struct NowPlayingView: View {
             grabber
             HStack(spacing: 12) {
                 ArtworkView(song: song, size: 68, cornerRadius: 8)
+                    .sendMenu([song])
                     .matchedGeometryEffect(id: "artwork", in: artworkSpace)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(song.title).font(.headline).lineLimit(1)
@@ -203,6 +206,7 @@ struct NowPlayingView: View {
                     Label("Compartir", systemImage: "square.and.arrow.up")
                 }
             }
+            SendToTelegramButtons(songs: [song])
             Button {
                 playlistSong = song
             } label: {

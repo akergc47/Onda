@@ -314,6 +314,7 @@ struct PlaylistsView: View {
                             }
                         }
                     }
+                    .sendMenu(store.songs(in: playlist))
                 }
             }
             .onDelete { store.deletePlaylists(at: $0) }
@@ -478,6 +479,7 @@ struct PlaylistDetailView: View {
         return List {
             VStack(spacing: 16) {
                 PlaylistCover(playlist: playlist, cornerRadius: 12, showsName: true)
+                    .sendMenu(songs)
                     .frame(width: 250)
                     .shadow(color: Color.black.opacity(0.25), radius: 18, y: 10)
                     .onTapGesture { showCoverPicker = true }
