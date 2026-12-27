@@ -94,6 +94,7 @@ struct DiscoverAlbumView: View {
                 }
             }
         }
+        .overlay(alignment: .top) { ToastView() }
         .task { await load() }
         .onDisappear { PreviewPlayer.shared.stop() }
     }
