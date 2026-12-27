@@ -29,7 +29,9 @@ final class AudioPlayer: ObservableObject {
     @Published private(set) var queue: [Song] = []
     @Published private(set) var index = 0
     @Published private(set) var isPlaying = false
-    @Published private(set) var isLoading = false
+    @Published private(set) var isLoading = false {
+        didSet { LibraryStore.shared.playbackLoading = isLoading }
+    }
     private(set) var currentTime: Double = 0 {
         didSet { PlaybackClock.shared.update(currentTime) }
     }
@@ -728,8 +730,19 @@ final class AudioPlayer: ObservableObject {
         }
         Task {
             let result = await ArtworkCache.shared.bestImage(for: song)
-            guard self.artworkSongId == song.id, let image = result.image else { return }
-            self.artworkImage = image
+            guard self.artworkSongId == song.id else { return }
+            if let image = result.image {
+                self.artworkImage = image
+                self.updateNowPlaying()
+            }
+            // La portada de lo que suena va primero que cualquier otra.
+            var better: UIImage?
+            if result.image == nil || result.isMini {
+                better = await TelegramService.shared.fetchCover(for: song, urgent: true)
+            }
+            if let large = await CoverService.shared.improve(song, priority: true) { better = large }
+            guard self.artworkSongId == song.id, let better else { return }
+            self.artworkImage = better
             self.updateNowPlaying()
         }
     }

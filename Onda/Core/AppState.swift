@@ -152,7 +152,7 @@ final class ArtworkCache: @unchecked Sendable {
     /// Mejor imagen disponible: portada real o, si no hay, la miniatura.
     func bestImage(for song: Song) async -> (image: UIImage?, isMini: Bool) {
         if let image = cached(song.id) { return (image, false) }
-        if song.hasCover, let image = await load(song.id) { return (image, false) }
+        if song.hasCover || hasFile(song.id), let image = await load(song.id) { return (image, false) }
         if let mini = mini(for: song) { return (mini, true) }
         return (nil, false)
     }

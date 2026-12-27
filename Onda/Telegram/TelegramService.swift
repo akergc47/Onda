@@ -676,7 +676,7 @@ final class TelegramService: ObservableObject {
     }
 
     /// Descarga (o toma de la caché de Telegram) el archivo de audio y devuelve su ruta local.
-    func fetchAudioFile(for song: Song, progress: ((Double) -> Void)? = nil) async throws -> URL {
+    func fetchAudioFile(for song: Song, priority: Int = 32, progress: ((Double) -> Void)? = nil) async throws -> URL {
         guard isReady else {
             throw TDError(code: 0, message: "Conecta tu cuenta de Telegram (pestaña Telegram) para reproducir canciones que aún no están descargadas.")
         }
@@ -684,13 +684,13 @@ final class TelegramService: ObservableObject {
             throw TDError(code: 0, message: "El audio de esta canción todavía no está en tus chats de Telegram.")
         }
         do {
-            return try await downloadFile(id: song.fileId, priority: 32, progress: progress)
+            return try await downloadFile(id: song.fileId, priority: priority, progress: progress)
         } catch {
             // El identificador del archivo pudo cambiar: se vuelve a pedir el mensaje.
             let message = try await send(["@type": "getMessage", "chat_id": song.chatId, "message_id": song.messageId])
             guard let fresh = Song.from(message: message, chatId: song.chatId, chatTitle: song.sourceTitle) else { throw error }
             LibraryStore.shared.updateFileIds(songId: song.id, fileId: fresh.fileId, thumbFileId: fresh.thumbFileId)
-            return try await downloadFile(id: fresh.fileId, priority: 32, progress: progress)
+            return try await downloadFile(id: fresh.fileId, priority: priority, progress: progress)
         }
     }
 
@@ -720,12 +720,15 @@ final class TelegramService: ObservableObject {
     }
 
     /// Descarga la portada pequeña que Telegram guarda junto al audio.
-    func fetchCover(for song: Song) async -> UIImage? {
+    func fetchCover(for song: Song, urgent: Bool = false) async -> UIImage? {
+        // Si ya hay una guardada (suya o de su álbum), no se baja otra.
+        if let stored = await CoverService.shared.reuseStored(song) { return stored }
+        if let saved = await ArtworkCache.shared.load(song.id) { return saved }
         guard isReady, let thumbId = song.thumbFileId,
-              !coverInFlight.contains(song.id), !coverFailed.contains(song.id) else { return nil }
+              urgent || !coverInFlight.contains(song.id), !coverFailed.contains(song.id) else { return nil }
         coverInFlight.insert(song.id)
         defer { coverInFlight.remove(song.id) }
-        guard let url = try? await downloadFile(id: thumbId, priority: 1, progress: nil),
+        guard let url = try? await downloadFile(id: thumbId, priority: urgent ? 31 : 1, progress: nil),
               let data = try? Data(contentsOf: url),
               let image = UIImage(data: data) else {
             coverFailed.insert(song.id)

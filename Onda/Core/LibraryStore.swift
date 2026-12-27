@@ -53,6 +53,12 @@ final class LibraryStore: ObservableObject {
 
     private var index: [String: Int] = [:]
     private var version = 0
+    /// Cambia cuando cambia la biblioteca.
+    var revision: Int { version }
+    /// Mientras carga lo que vas a escuchar, no empiezan descargas nuevas.
+    var playbackLoading = false {
+        didSet { if !playbackLoading { pumpDownloads() } }
+    }
     private var duplicateCache: (version: Int, info: DuplicateInfo)?
     private var libraryCache: (version: Int, songs: [Song])?
     private var normalizedCache: [String: String] = [:]
@@ -929,7 +935,7 @@ final class LibraryStore: ObservableObject {
     }
 
     private func pumpDownloads() {
-        while activeDownloads < maxConcurrentDownloads, !pendingDownloads.isEmpty {
+        while !playbackLoading, activeDownloads < maxConcurrentDownloads, !pendingDownloads.isEmpty {
             let id = pendingDownloads.removeFirst()
             guard let s = song(id) else {
                 downloadProgress[id] = nil
@@ -946,7 +952,7 @@ final class LibraryStore: ObservableObject {
 
     private func performDownload(_ s: Song) async {
         do {
-            let source = try await TelegramService.shared.fetchAudioFile(for: s) { progress in
+            let source = try await TelegramService.shared.fetchAudioFile(for: s, priority: 8) { progress in
                 // Solo avisa cada 2 % para no redibujar la app con cada pedacito descargado.
                 if let old = self.downloadProgress[s.id], progress - old >= 0.02 || progress >= 1 {
                     self.downloadProgress[s.id] = progress
