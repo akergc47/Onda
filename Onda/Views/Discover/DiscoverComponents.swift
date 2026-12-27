@@ -213,6 +213,11 @@ struct DiscoverQuickActions: View {
             Label("Ver detalles", systemImage: "info.circle")
         }
         Button {
+            DiscoverAlbumView.open(track)
+        } label: {
+            Label("Abrir álbum", systemImage: "square.stack")
+        }
+        Button {
             PreviewPlayer.shared.toggle(track)
         } label: {
             Label("Escuchar adelanto", systemImage: "play.circle")

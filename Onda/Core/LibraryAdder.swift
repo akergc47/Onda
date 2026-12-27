@@ -173,9 +173,33 @@ final class LibraryAdder: ObservableObject {
         guard !songs.isEmpty else { return }
         // En grupos no sale un aviso por cada canción, solo el del final.
         let group: UUID? = songs.count > 1 ? UUID() : nil
+        withChat { self.send(songs, of: group, to: $0) }
+    }
+
+    /// Lo mismo para canciones de internet (un álbum, por ejemplo).
+    func sendFromAnywhere(tracks: [DiscoverTrack]) {
+        guard !tracks.isEmpty else { return }
+        let group: UUID? = tracks.count > 1 ? UUID() : nil
+        withChat { chat in
+            var queued = Set(self.queue.filter { $0.chatId == chat.id }.map(\.track.id))
+            let jobs = tracks.filter { queued.insert($0.id).inserted }
+                .map { Job(track: $0, chatId: chat.id, chatTitle: chat.title, playlistId: group, deezer: true) }
+            guard !jobs.isEmpty else {
+                AppState.shared.showToast("Esas canciones ya están por enviarse")
+                return
+            }
+            self.queue.append(contentsOf: jobs)
+            self.totalInRun += jobs.count
+            self.save()
+            AppState.shared.showToast("Enviando \(songCountText(jobs.count)) a «\(chat.title)»…")
+            self.pump()
+        }
+    }
+
+    private func withChat(_ action: @escaping @MainActor (SourceChat) -> Void) {
         switch resolveChat() {
         case .ready(let chat):
-            send(songs, of: group, to: chat)
+            action(chat)
         case .needsChoice:
             let alert = UIAlertController(
                 title: "¿A qué chat se mandan los enlaces?",
@@ -186,16 +210,12 @@ final class LibraryAdder: ObservableObject {
                 alert.addAction(UIAlertAction(title: source.title, style: .default) { _ in
                     MainActor.assumeIsolated {
                         LibraryStore.shared.setDefaultChat(source.id)
-                        LibraryAdder.shared.send(songs, of: group, to: source)
+                        action(source)
                     }
                 })
             }
             alert.addAction(UIAlertAction(title: "Cancelar", style: .cancel))
-            var top = UIApplication.shared.connectedScenes
-                .compactMap { ($0 as? UIWindowScene)?.keyWindow }
-                .first?.rootViewController
-            while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
-            top?.present(alert, animated: true)
+            presentOnTop(alert)
         case .unavailable:
             break
         }
