@@ -27,7 +27,7 @@ source = {
             "minOSVersion": "17.0",
         }],
         "appPermissions": {
-            "entitlements": [],
+            "entitlements": ["com.apple.security.application-groups"],
             "privacy": {
                 "NSLocalNetworkUsageDescription": "Se conecta a tu computadora en tu red Wi-Fi para vincularla.",
                 "NSCameraUsageDescription": "Lee el código QR para vincular tu computadora o Android.",

@@ -26,8 +26,12 @@ final class AudioPlayer: ObservableObject {
     static let shared = AudioPlayer()
 
     // Cola
-    @Published private(set) var queue: [Song] = []
-    @Published private(set) var index = 0
+    @Published private(set) var queue: [Song] = [] {
+        didSet { UserDefaults.standard.set(queue.map(\.id), forKey: "player.queue") }
+    }
+    @Published private(set) var index = 0 {
+        didSet { UserDefaults.standard.set(index, forKey: "player.index") }
+    }
     @Published private(set) var isPlaying = false
     @Published private(set) var isLoading = false {
         didSet { LibraryStore.shared.playbackLoading = isLoading }
@@ -105,6 +109,7 @@ final class AudioPlayer: ObservableObject {
         observeSystemEvents()
         configureRemoteCommands()
         engine.prepare()
+        restoreQueue()
     }
 
     // MARK: - Sesión de audio
@@ -471,6 +476,48 @@ final class AudioPlayer: ObservableObject {
         let fadeIn = min(1, 0.15 + time / 2)
         let fadeOut = min(1, max(0, (duration - time) / 4))
         engine.mainMixerNode.outputVolume = Float(min(fadeIn, fadeOut))
+    }
+
+    // MARK: - Widget
+
+    func jump(toSongId id: String) {
+        guard let target = queue.indices.first(where: { $0 > index && queue[$0].id == id })
+                ?? queue.firstIndex(where: { $0.id == id }) else { return }
+        index = target
+        loadCurrent(autoplay: true)
+    }
+
+    /// Tiene audio: en el iPhone o en tus chats.
+    func isPlayable(_ song: Song) -> Bool { song.isDownloaded || song.chatId != 0 }
+
+    func needsTelegram(for command: WidgetCommand) -> Bool {
+        let song: Song?
+        switch command {
+        case .toggle: song = current
+        case .previous: song = queue.indices.contains(index - 1) ? queue[index - 1] : current
+        case .next: song = upNext.first ?? queue.first
+        case .play(let id): song = queue.first { $0.id == id }
+        }
+        guard let song else { return false }
+        return LibraryStore.shared.localURL(for: song.id) == nil
+    }
+
+    func waitUntilLoaded() async {
+        await loadTask?.value
+    }
+
+    /// La cola se conserva al cerrar la app, para que el widget siga funcionando.
+    private func restoreQueue() {
+        let defaults = UserDefaults.standard
+        let saved = defaults.integer(forKey: "player.index")
+        let ids = defaults.stringArray(forKey: "player.queue") ?? []
+        let currentId = ids.indices.contains(saved) ? ids[saved] : nil
+        let songs = ids.compactMap { LibraryStore.shared.song($0) }
+        guard !songs.isEmpty else { return }
+        queue = songs
+        originalQueue = songs
+        index = songs.firstIndex { $0.id == currentId } ?? 0
+        duration = current?.duration ?? 0
     }
 
     // MARK: - Temporizador

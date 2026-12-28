@@ -12,6 +12,7 @@ struct OndaApp: App {
     init() {
         Self.useDeezerLinks()
         Pref.registerDefaults()
+        WidgetPublisher.shared.start()
     }
 
     /// Una sola vez: el enlace que se manda al chat pasa a ser de Deezer (se puede cambiar en Configuración).

@@ -17,13 +17,16 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Onda
+      - path: Shared
     dependencies:
+      - target: OndaWidget
       - package: TDLibFramework
         product: TDLibFramework
     info:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: Onda
+        ALTAppGroups: [group.com.onda.musica]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
@@ -62,3 +65,29 @@ targets:
           - "-lz"
     scheme:
       gatherCoverageData: false
+  OndaWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: OndaWidget
+      - path: Shared
+    info:
+      path: Support/Widget-Info.plist
+      properties:
+        CFBundleDisplayName: Onda
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ALTAppGroups: [group.com.onda.musica]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.onda.musica.widget
+        PRODUCT_NAME: OndaWidget
+        MARKETING_VERSION: "1.3"
+        CURRENT_PROJECT_VERSION: "6"
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
+        SKIP_INSTALL: true
