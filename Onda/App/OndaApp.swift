@@ -9,7 +9,12 @@ struct OndaApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var wasInBackground = false
 
+    /// Se revisa antes de que el arranque guarde nada.
+    private let isNewInstall: Bool
+
     init() {
+        isNewInstall = !UserDefaults.standard.bool(forKey: "discover.deezerDefault")
+            && !FileManager.default.fileExists(atPath: Paths.libraryFile.path)
         Self.useDeezerLinks()
         Pref.registerDefaults()
         WidgetPublisher.shared.start()
@@ -26,6 +31,7 @@ struct OndaApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .background(WhatsNewPresenter(ready: true, isNewInstall: isNewInstall, tint: Theme.accent))
                 .environmentObject(store)
                 .environmentObject(player)
                 .environmentObject(telegram)
