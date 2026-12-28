@@ -36,16 +36,22 @@ private func parts(_ info: StorageInfo) -> [(name: String, size: Int64, color: C
      ("Letras", info.lyrics, Color.purple)]
 }
 
+/// Teñido o transparente: iOS ignora los colores, así que cada parte se distingue por su intensidad.
+private func shade(_ color: Color, _ index: Int, _ mode: WidgetRenderingMode) -> Color {
+    mode == .fullColor ? color : Color.primary.opacity([1, 0.7, 0.5, 0.35, 0.22][index % 5])
+}
+
 private struct Bar: View {
     let info: StorageInfo
+    @Environment(\.widgetRenderingMode) private var mode
 
     var body: some View {
         GeometryReader { geo in
             let total = CGFloat(max(1, info.total))
             HStack(spacing: 2) {
-                ForEach(Array(parts(info).enumerated()), id: \.offset) { _, part in
+                ForEach(Array(parts(info).enumerated()), id: \.offset) { index, part in
                     if part.size > 0 {
-                        part.color.frame(width: max(3, (geo.size.width - 8) * CGFloat(part.size) / total))
+                        shade(part.color, index, mode).frame(width: max(3, (geo.size.width - 8) * CGFloat(part.size) / total))
                     }
                 }
                 Spacer(minLength: 0)
@@ -58,16 +64,18 @@ private struct Bar: View {
 
 private struct FreeButton: View {
     let text: String
+    @Environment(\.widgetRenderingMode) private var mode
 
     var body: some View {
         Text(text)
             .font(.subheadline.weight(.bold))
             .lineLimit(1)
             .minimumScaleFactor(0.7)
-            .foregroundStyle(.white)
+            // Blanco sobre rojo a todo color; texto adaptable sobre fondo translúcido si iOS quita el color.
+            .foregroundStyle(mode == .fullColor ? Color.white : Color.primary)
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, minHeight: 38)
-            .background(RoundedRectangle(cornerRadius: 12).fill(brand))
+            .background(RoundedRectangle(cornerRadius: 12).fill(mode == .fullColor ? brand : Color.primary.opacity(0.2)))
     }
 }
 
@@ -109,6 +117,7 @@ struct StorageSmallView: View {
 /// D4 · Panel completo.
 struct StoragePanelView: View {
     let entry: StorageEntry
+    @Environment(\.widgetRenderingMode) private var mode
 
     var body: some View {
         if let info = entry.info {
@@ -118,9 +127,9 @@ struct StoragePanelView: View {
                     Text(bytes(info.total)).font(.system(size: 32, weight: .heavy))
                 }
                 Bar(info: info).frame(height: 18)
-                ForEach(Array(parts(info).enumerated()), id: \.offset) { _, part in
+                ForEach(Array(parts(info).enumerated()), id: \.offset) { index, part in
                     HStack(spacing: 8) {
-                        Circle().fill(part.color).frame(width: 10, height: 10)
+                        Circle().fill(shade(part.color, index, mode)).frame(width: 10, height: 10)
                         Text(part.name)
                         Spacer()
                         Text(bytes(part.size)).fontWeight(.bold)

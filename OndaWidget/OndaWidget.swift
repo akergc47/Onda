@@ -2,6 +2,18 @@ import SwiftUI
 import UIKit
 import WidgetKit
 
+extension Image {
+    /// En pantallas de inicio teñidas o transparentes, la portada se sigue viendo como foto.
+    @ViewBuilder
+    func keepingColors() -> some View {
+        if #available(iOS 18.0, *) {
+            self.resizable().widgetAccentedRenderingMode(.fullColor).scaledToFill()
+        } else {
+            self.resizable().scaledToFill()
+        }
+    }
+}
+
 struct NowPlayingEntry: TimelineEntry {
     let date: Date
     let state: WidgetState
@@ -31,15 +43,17 @@ struct NowPlayingProvider: TimelineProvider {
 private struct Cover: View {
     let name: String?
     let radius: CGFloat
+    @Environment(\.widgetRenderingMode) private var mode
 
     var body: some View {
         ZStack {
             if let name, let url = WidgetStore.folder?.appendingPathComponent(name),
                let image = UIImage(contentsOfFile: url.path) {
-                Image(uiImage: image).resizable().scaledToFill()
+                Image(uiImage: image).keepingColors()
             } else {
                 LinearGradient(colors: [Color(red: 1, green: 0.7, blue: 0.42), Color(red: 0.98, green: 0.18, blue: 0.28)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .opacity(mode == .fullColor ? 1 : 0.25)
                 Image(systemName: "music.note").foregroundStyle(.white.opacity(0.85))
             }
         }
@@ -50,6 +64,7 @@ private struct Cover: View {
 
 struct NowPlayingWidgetView: View {
     let entry: NowPlayingEntry
+    @Environment(\.widgetRenderingMode) private var mode
 
     var body: some View {
         Group {
@@ -80,9 +95,10 @@ struct NowPlayingWidgetView: View {
                 Button(intent: TogglePlaybackIntent()) {
                     Image(systemName: entry.state.isPlaying ? "pause.fill" : "play.fill")
                         .font(.title2)
-                        .foregroundStyle(Color(red: 0.29, green: 0.08, blue: 0.19))
+                        // Sin color propio iOS pinta todo de blanco: el círculo pasa a ser translúcido.
+                        .foregroundStyle(mode == .fullColor ? Color(red: 0.29, green: 0.08, blue: 0.19) : .white)
                         .frame(width: 54, height: 54)
-                        .background(Circle().fill(.white))
+                        .background(Circle().fill(.white.opacity(mode == .fullColor ? 1 : 0.25)))
                 }
                 .accessibilityLabel(entry.state.isPlaying ? "Pausar" : "Reproducir")
                 Button(intent: NextTrackIntent()) { control("forward.fill") }
