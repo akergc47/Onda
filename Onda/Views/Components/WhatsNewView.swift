@@ -20,6 +20,10 @@ enum WhatsNew {
             WhatsNewItem(symbol: "paperplane.fill", title: "Enviar a Telegram", detail: "Desde cualquier canción, álbum, artista o playlist."),
             WhatsNewItem(symbol: "list.bullet", title: "Listas y cola", detail: "Listas estilo Apple Music y la cola dentro del reproductor."),
             WhatsNewItem(symbol: "sparkles", title: "Pantalla de novedades", detail: "Después de cada actualización verás aquí lo que cambió.")
+        ]),
+        WhatsNewRelease(id: 2, items: [
+            WhatsNewItem(symbol: "internaldrive.fill", title: "Widgets de almacenamiento", detail: "Cuánto pesa Onda y cuánto puedes liberar, en tu pantalla de inicio."),
+            WhatsNewItem(symbol: "trash", title: "Liberar espacio", detail: "Revisa las descargas que no escuchas y bórralas cuando quieras.")
         ])
     ]
 
