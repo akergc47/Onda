@@ -34,6 +34,10 @@ struct RootView: View {
             AddToPlaylistSheet(songs: batch.songs)
                 .withAppEnvironment()
         }
+        .sheet(isPresented: $app.showCleanup) {
+            CleanupView()
+                .withAppEnvironment()
+        }
         .overlay(alignment: .top) {
             ToastView()
         }

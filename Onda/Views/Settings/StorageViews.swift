@@ -40,6 +40,11 @@ struct StorageView: View {
 
             Section {
                 Button {
+                    AppState.shared.openCleanup()
+                } label: {
+                    SettingsLabel(title: "Canciones sin escuchar", icon: "sparkles", color: Color.pink)
+                }
+                Button {
                     confirmLighten = true
                 } label: {
                     HStack {

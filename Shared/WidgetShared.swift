@@ -137,3 +137,34 @@ struct QueuePageIntent: AppIntent {
         return .result()
     }
 }
+
+// MARK: - Almacenamiento (widgets D1 y D4)
+
+struct StorageInfo: Codable, Equatable {
+    var music: Int64 = 0
+    var telegram: Int64 = 0
+    var covers: Int64 = 0
+    var app: Int64 = 0
+    var lyrics: Int64 = 0
+    var freeable: Int64 = 0
+
+    var total: Int64 { music + telegram + covers + app + lyrics }
+}
+
+extension WidgetStore {
+    static let storageSmallKind = "OndaStorageSmall"
+    static let storagePanelKind = "OndaStoragePanel"
+    static let cleanupURL = URL(string: "onda://liberar")!
+
+    static func loadStorage() -> StorageInfo? {
+        guard let url = folder?.appendingPathComponent("storage.json"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(StorageInfo.self, from: data)
+    }
+
+    static func saveStorage(_ info: StorageInfo) {
+        guard let folder, let data = try? JSONEncoder().encode(info) else { return }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? data.write(to: folder.appendingPathComponent("storage.json"), options: .atomic)
+    }
+}

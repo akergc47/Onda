@@ -39,6 +39,17 @@ struct OndaApp: App {
                 .modifier(AppearanceModifier())
                 .tint(Theme.accent)
                 .onAppear { telegram.startIfPossible() }
+                .onOpenURL { url in
+                    if url == WidgetStore.cleanupURL { app.openCleanup() }
+                }
+                .task {
+                    // Cifras de los widgets de almacenamiento, al abrir y cada 2 min.
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    while !Task.isCancelled {
+                        await Cleanup.updateWidgets()
+                        try? await Task.sleep(nanoseconds: 120 * 1_000_000_000)
+                    }
+                }
                 .task {
                     // Mientras la app está abierta, revisa cada 30 min si ya toca actualizar "Lo más escuchado".
                     while !Task.isCancelled {
@@ -56,6 +67,7 @@ struct OndaApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { store.saveNow() }
+            if phase == .background { Task { await Cleanup.updateWidgets() } }
             if phase == .background {
                 wasInBackground = true
                 // Lo que escuchaste o cambiaste se comparte con tus otros dispositivos.

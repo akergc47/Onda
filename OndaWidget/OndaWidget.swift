@@ -191,5 +191,7 @@ struct NowPlayingWidget: Widget {
 struct OndaWidgets: WidgetBundle {
     var body: some Widget {
         NowPlayingWidget()
+        StorageSmallWidget()
+        StoragePanelWidget()
     }
 }

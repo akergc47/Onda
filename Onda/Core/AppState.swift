@@ -39,6 +39,7 @@ final class AppState: ObservableObject {
 
     @Published var tab: Tab
     @Published var showPlayer = false
+    @Published var showCleanup = false
     @Published var playlistBatch: SongBatch?
     @Published var toast: Toast?
     @Published var settingsPath: [SettingsRoute] = []
@@ -53,6 +54,17 @@ final class AppState: ObservableObject {
     var songsForPlaylist: [Song]? {
         get { playlistBatch?.songs }
         set { playlistBatch = newValue.map { SongBatch(songs: $0) } }
+    }
+
+    /// Abre "Liberar espacio" (cierra antes el reproductor para que la hoja pueda salir).
+    func openCleanup() {
+        let wait = showPlayer || playlistBatch != nil
+        showPlayer = false
+        playlistBatch = nil
+        Task {
+            if wait { try? await Task.sleep(nanoseconds: 600_000_000) }
+            showCleanup = true
+        }
     }
 
     /// Lleva a Configuración › una pantalla concreta.
