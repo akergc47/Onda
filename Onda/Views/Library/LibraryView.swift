@@ -314,7 +314,6 @@ struct PlaylistsView: View {
                             }
                         }
                     }
-                    .sendMenu(store.songs(in: playlist))
                 }
             }
             .onDelete { store.deletePlaylists(at: $0) }
@@ -461,9 +460,6 @@ struct PlaylistDetailView: View {
     @State private var selecting = false
     @State private var selection: Set<String> = []
     @ObservedObject private var adder = LibraryAdder.shared
-    @State private var confirmSend = false
-    @State private var askChat = false
-    @State private var pendingSend: [Song] = []
 
     var body: some View {
         if let playlist = store.playlist(playlistId) {
@@ -479,7 +475,6 @@ struct PlaylistDetailView: View {
         return List {
             VStack(spacing: 16) {
                 PlaylistCover(playlist: playlist, cornerRadius: 12, showsName: true)
-                    .sendMenu(songs)
                     .frame(width: 250)
                     .shadow(color: Color.black.opacity(0.25), radius: 18, y: 10)
                     .onTapGesture { showCoverPicker = true }
@@ -562,12 +557,6 @@ struct PlaylistDetailView: View {
                         } label: {
                             Label("Descargar todo", systemImage: "arrow.down.circle")
                         }
-                        Button {
-                            confirmSend = true
-                        } label: {
-                            Label("Enviar a Telegram", systemImage: "paperplane")
-                        }
-                        .disabled(songs.isEmpty)
                         if adder.isSending {
                             Button(role: .destructive) {
                                 adder.cancelSending()
@@ -650,18 +639,6 @@ struct PlaylistDetailView: View {
             Button("Cancelar", role: .cancel) {}
             Button("Guardar") { store.renamePlaylist(playlist.id, to: newName) }
         }
-        .confirmationDialog("Enviar «\(playlist.name)» a Telegram", isPresented: $confirmSend, titleVisibility: .visible) {
-            let missing = songs.filter { $0.chatId == 0 && !$0.isDownloaded }
-            Button("Enviar todas (\(songs.count))") { send(songs) }
-            if !missing.isEmpty && missing.count < songs.count {
-                Button("Solo las que no tienen audio (\(missing.count))") { send(missing) }
-            }
-        } message: {
-            Text("Se manda un mensaje por canción con su enlace de Deezer, cada segundo. Si sales de Onda sin música sonando, sigue unos segundos y continúa cuando regreses.")
-        }
-        .defaultChatDialog(isPresented: $askChat) { chat in
-            adder.send(pendingSend, of: playlistId, to: chat)
-        }
         .confirmationDialog("¿Eliminar «\(playlist.name)»?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Eliminar playlist", role: .destructive) {
                 dismiss()
@@ -672,17 +649,6 @@ struct PlaylistDetailView: View {
         }
     }
 
-    private func send(_ list: [Song]) {
-        switch adder.resolveChat() {
-        case .ready(let chat):
-            adder.send(list, of: playlistId, to: chat)
-        case .needsChoice:
-            pendingSend = list
-            askChat = true
-        case .unavailable:
-            break
-        }
-    }
 }
 
 

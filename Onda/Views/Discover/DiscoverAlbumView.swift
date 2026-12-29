@@ -130,22 +130,12 @@ struct DiscoverAlbumView: View {
 
         VStack(spacing: 10) {
             HStack(spacing: 14) {
-                Menu {
-                    Button {
-                        LibraryAdder.shared.sendFromAnywhere(tracks: tracks)
-                    } label: {
-                        Label("Todo el álbum (\(tracks.count))", systemImage: "paperplane")
-                    }
-                    if !missing.isEmpty, missing.count < tracks.count {
-                        Button {
-                            LibraryAdder.shared.sendFromAnywhere(tracks: missing)
-                        } label: {
-                            Label("Solo las que faltan (\(missing.count))", systemImage: "paperplane.circle")
-                        }
-                    }
+                Button {
+                    LibraryAdder.shared.addTracks(missing)
                 } label: {
-                    Label("Telegram", systemImage: "paperplane").frame(maxWidth: .infinity)
+                    Label("Agregar", systemImage: "text.badge.plus").frame(maxWidth: .infinity)
                 }
+                .disabled(missing.isEmpty)
                 Button {
                     store.download(toDownload)
                 } label: {
@@ -155,7 +145,7 @@ struct DiscoverAlbumView: View {
             }
             .buttonStyle(PillButtonStyle(tint: Color.primary))
             if !missing.isEmpty {
-                Text("Para oír completas o descargar las \(missing.count) que faltan, envíalas a Telegram y espera a que llegue su audio. Mientras, puedes oír el adelanto.")
+                Text("Para oír completas o descargar las \(missing.count) que faltan, agrégalas a tu biblioteca y espera a que llegue su audio. Mientras, puedes oír el adelanto.")
                     .font(.footnote)
                     .foregroundStyle(Color.secondary)
                     .multilineTextAlignment(.center)
@@ -213,10 +203,12 @@ struct DiscoverAlbumView: View {
 
     @ViewBuilder
     private func rowMenu(_ item: DiscoverTrack, audio: Song?) -> some View {
-        Button {
-            LibraryAdder.shared.sendFromAnywhere(tracks: [item])
-        } label: {
-            Label("Enviar a Telegram", systemImage: "paperplane")
+        if audio == nil {
+            Button {
+                LibraryAdder.shared.addTracks([item])
+            } label: {
+                Label("Agregar a biblioteca", systemImage: "text.badge.plus")
+            }
         }
         if let audio, !audio.isDownloaded {
             Button {

@@ -159,7 +159,6 @@ final class LibraryAdder: ObservableObject {
             added += 1
         }
         guard added > 0 else {
-            AppState.shared.showToast("Esas canciones ya están por enviarse")
             return
         }
         totalInRun += added
@@ -168,16 +167,8 @@ final class LibraryAdder: ObservableObject {
         pump()
     }
 
-    /// Envía desde cualquier menú: si aún no hay chat predeterminado, lo pregunta ahí mismo.
-    func sendFromAnywhere(_ songs: [Song]) {
-        guard !songs.isEmpty else { return }
-        // En grupos no sale un aviso por cada canción, solo el del final.
-        let group: UUID? = songs.count > 1 ? UUID() : nil
-        withChat { self.send(songs, of: group, to: $0) }
-    }
-
-    /// Lo mismo para canciones de internet (un álbum, por ejemplo).
-    func sendFromAnywhere(tracks: [DiscoverTrack]) {
+    /// Canciones de internet que agregas a tu biblioteca (un álbum, por ejemplo).
+    func addTracks(_ tracks: [DiscoverTrack]) {
         guard !tracks.isEmpty else { return }
         let group: UUID? = tracks.count > 1 ? UUID() : nil
         withChat { chat in
@@ -185,14 +176,70 @@ final class LibraryAdder: ObservableObject {
             let jobs = tracks.filter { queued.insert($0.id).inserted }
                 .map { Job(track: $0, chatId: chat.id, chatTitle: chat.title, playlistId: group, deezer: true) }
             guard !jobs.isEmpty else {
-                AppState.shared.showToast("Esas canciones ya están por enviarse")
+                AppState.shared.showToast("Esas canciones ya se están agregando")
                 return
             }
             self.queue.append(contentsOf: jobs)
             self.totalInRun += jobs.count
             self.save()
-            AppState.shared.showToast("Enviando \(songCountText(jobs.count)) a «\(chat.title)»…")
+            AppState.shared.showToast("Agregando \(songCountText(jobs.count)) a tu biblioteca…")
             self.pump()
+        }
+    }
+
+    // MARK: - Envío automático
+
+    private static let sentPref = "adder.sentKeys"
+    private var sentKeys = Set(UserDefaults.standard.stringArray(forKey: "adder.sentKeys") ?? [])
+    private var checkingLibrary = false
+    /// Si detienes un envío, no se vuelve a intentar solo hasta que abras la app de nuevo.
+    private var paused = false
+    private var refreshTask: Task<Void, Never>?
+
+    private static func key(_ title: String, _ artist: String) -> String {
+        let name = artist == Song.unknownArtist ? "" : artist
+        return "\(Song.normalizeTitle(title))|\(Song.normalizeArtist(name))"
+    }
+
+    /// Manda al chat predeterminado todo lo de tu biblioteca que todavía no está en tus chats.
+    /// No repite lo ya enviado ni lo que el chat ya tiene.
+    func sendNewToChat() async {
+        guard !paused, !checkingLibrary, TelegramService.shared.isReady,
+              let chat = LibraryStore.shared.defaultChat else { return }
+        checkingLibrary = true
+        defer { checkingLibrary = false }
+        var seen = sentKeys.union(queue.map { Self.key($0.track.title, $0.track.artist) })
+        var songs = LibraryStore.shared.songs.filter {
+            $0.chatId == 0 && !$0.isDownloaded && seen.insert(Self.key($0.title, $0.artist)).inserted
+        }
+        guard !songs.isEmpty else { return }
+        // Si no se puede leer el chat, mejor no mandar nada que mandar repetidos.
+        guard let messages = try? await TelegramService.shared.messages(in: chat.id, filter: "searchMessagesFilterUrl") else { return }
+        let inChat = Set(messages.compactMap { ChatLink(message: $0)?.key })
+        songs.removeAll { song in
+            let artist = song.artist == Song.unknownArtist ? "" : song.artist
+            let track = DiscoverTrack(id: "song-\(song.id)", source: .apple, title: song.title, artist: artist)
+            let line = Self.message(for: track, url: "").components(separatedBy: "\n")[0]
+            guard inChat.contains(line.lowercased()) else { return false }
+            sentKeys.insert(Self.key(song.title, song.artist))
+            return true
+        }
+        UserDefaults.standard.set(Array(sentKeys), forKey: Self.sentPref)
+        guard !songs.isEmpty, !paused else { return }
+        send(songs, of: UUID(), to: chat)
+    }
+
+    /// 3 segundos después del último envío se actualiza la biblioteca.
+    private func refreshSoon() {
+        refreshTask?.cancel()
+        refreshTask = Task {
+            holdBackground()
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            let telegram = TelegramService.shared
+            while telegram.isSyncing, !Task.isCancelled { try? await Task.sleep(nanoseconds: 1_000_000_000) }
+            guard !Task.isCancelled else { return }
+            await telegram.syncAll()
+            if !running { releaseBackground() }
         }
     }
 
@@ -223,6 +270,7 @@ final class LibraryAdder: ObservableObject {
 
     /// Detiene lo que falta por enviar.
     func cancelSending() {
+        paused = true
         queue = []
         sentInRun = 0
         totalInRun = 0
@@ -235,6 +283,7 @@ final class LibraryAdder: ObservableObject {
     private func pump() {
         guard !running else { return }
         running = true
+        refreshTask?.cancel()
         Task {
             var failed = 0
             while let job = queue.first {
@@ -249,10 +298,12 @@ final class LibraryAdder: ObservableObject {
                     let url = await DiscoverService.shared.link(for: job.track, kind: kind)
                     try await telegram.sendText(Self.message(for: job.track, url: url.absoluteString), to: job.chatId)
                     drop(job)
+                    sentKeys.insert(Self.key(job.track.title, job.track.artist))
+                    UserDefaults.standard.set(Array(sentKeys), forKey: Self.sentPref)
                     sentInRun += 1
                     save()
                     if job.playlistId == nil {
-                        AppState.shared.showToast("Listo: se envió a «\(job.chatTitle)». Aparecerá en tu biblioteca cuando llegue el audio.")
+                        AppState.shared.showToast("Listo: se envió a «\(job.chatTitle)». La biblioteca se actualiza en unos segundos.")
                     }
                     if !queue.isEmpty { try? await Task.sleep(nanoseconds: 1_000_000_000) }
                 } catch {
@@ -269,8 +320,8 @@ final class LibraryAdder: ObservableObject {
                 }
             }
             running = false
-            releaseBackground()
             currentTitle = nil
+            if queue.isEmpty, sentInRun > 0 { refreshSoon() } else { releaseBackground() }
             if queue.isEmpty {
                 if sentInRun > 1 { AppState.shared.showToast("Se enviaron \(songCountText(sentInRun)) a «\(currentChat ?? "tu chat")»") }
                 sentInRun = 0

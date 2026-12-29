@@ -142,7 +142,6 @@ struct HomeView: View {
                             .frame(width: 160)
                         }
                         .buttonStyle(.plain)
-                        .sendMenu(store.songs(in: playlist))
                     }
                 }
                 .padding(.horizontal, 20)

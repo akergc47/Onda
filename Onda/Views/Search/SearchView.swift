@@ -87,7 +87,6 @@ struct SearchView: View {
                                 Text(artist.name)
                             }
                         }
-                        .sendMenu(artist.songs)
                     }
                 }
             }
@@ -102,7 +101,6 @@ struct SearchView: View {
                                 Text(playlist.name)
                             }
                         }
-                        .sendMenu(store.songs(in: playlist))
                     }
                 }
             }

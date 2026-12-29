@@ -17,13 +17,16 @@ enum WhatsNew {
     static let releases: [WhatsNewRelease] = [
         WhatsNewRelease(id: 1, items: [
             WhatsNewItem(symbol: "square.grid.2x2.fill", title: "Widget Reproduciendo ahora", detail: "Controles y cola desde tu pantalla de inicio."),
-            WhatsNewItem(symbol: "paperplane.fill", title: "Enviar a Telegram", detail: "Desde cualquier canción, álbum, artista o playlist."),
             WhatsNewItem(symbol: "list.bullet", title: "Listas y cola", detail: "Listas estilo Apple Music y la cola dentro del reproductor."),
             WhatsNewItem(symbol: "sparkles", title: "Pantalla de novedades", detail: "Después de cada actualización verás aquí lo que cambió.")
         ]),
         WhatsNewRelease(id: 2, items: [
             WhatsNewItem(symbol: "internaldrive.fill", title: "Widgets de almacenamiento", detail: "Cuánto pesa Onda y cuánto puedes liberar, en tu pantalla de inicio."),
             WhatsNewItem(symbol: "trash", title: "Liberar espacio", detail: "Revisa las descargas que no escuchas y bórralas cuando quieras.")
+        ]),
+        WhatsNewRelease(id: 3, items: [
+            WhatsNewItem(symbol: "paperplane.fill", title: "Envío automático", detail: "Lo que agregas a tu biblioteca se manda solo a tu chat predeterminado y la biblioteca se actualiza."),
+            WhatsNewItem(symbol: "doc.on.doc.fill", title: "Repetidos en el chat", detail: "Búscalos y bórralos en Configuración › Biblioteca.")
         ])
     ]
 

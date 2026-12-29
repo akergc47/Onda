@@ -61,7 +61,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Agregar a biblioteca")
                 } footer: {
-                    Text("Al tocar «Agregar a biblioteca» en Descubrir o YouTube se manda el enlace a este chat. Cuando el audio llega ahí, la canción aparece en Onda. Para YouTube, con tu clave se manda el video exacto.")
+                    Text("Todo lo que agregues a tu biblioteca se manda solo a este chat, y 3 segundos después del último envío la biblioteca se actualiza. Cuando el audio llega ahí, la canción aparece en Onda. Para YouTube, con tu clave se manda el video exacto.")
                 }
 
                 Section {
@@ -96,6 +96,11 @@ struct SettingsView: View {
                 }
 
                 Section("Biblioteca") {
+                    NavigationLink {
+                        ChatDuplicatesView()
+                    } label: {
+                        SettingsLabel(title: "Repetidos en el chat de Telegram", icon: "paperplane.fill", color: Color.blue)
+                    }
                     NavigationLink(value: SettingsRoute.duplicates) {
                         SettingsLabel(title: "Buscar canciones duplicadas", icon: "doc.on.doc.fill", color: Color.orange, detail: store.duplicateGroups.isEmpty ? "Ninguna" : "\(store.duplicateGroups.count)")
                     }

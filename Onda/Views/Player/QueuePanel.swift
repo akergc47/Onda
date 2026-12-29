@@ -82,7 +82,6 @@ struct QueuePanel: View {
                         }
                     }
                     .contextMenu {
-                        SendToTelegramButtons(songs: [item.song])
                         Button(role: .destructive) {
                             withAnimation { player.removeFromUpNext(at: IndexSet(integer: item.offset)) }
                         } label: {

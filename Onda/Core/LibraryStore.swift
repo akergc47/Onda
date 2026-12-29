@@ -176,6 +176,29 @@ final class LibraryStore: ObservableObject {
         rebuildIndex()
     }
 
+    /// Copias borradas del chat: lo que apuntaba a ellas pasa a la que se conservó.
+    func replaceSongs(_ replaced: [String: String]) {
+        guard !replaced.isEmpty else { return }
+        removeDownloads(Array(replaced.keys))
+        var remaining = songs
+        // Si la que se conserva aún no estaba en la biblioteca, la copia borrada no se puede cambiar.
+        let usable = replaced.filter { index[$0.value] != nil }
+        func swap(_ ids: [String]) -> [String] {
+            var seen = Set<String>()
+            return ids.map { usable[$0] ?? $0 }.filter { seen.insert($0).inserted }
+        }
+        var lists = playlists
+        for i in lists.indices { lists[i].songIds = swap(lists[i].songIds) }
+        playlists = lists
+        recent = swap(recent)
+        favorites = Set(favorites.map { usable[$0] ?? $0 })
+        plays = plays.map { PlayEvent(s: usable[$0.s] ?? $0.s, d: $0.d) }
+        remaining.removeAll { replaced[$0.id] != nil }
+        songs = remaining
+        rebuildIndex()
+        scheduleSave()
+    }
+
     func scheduleSave() {
         SyncService.shared.libraryChanged()
         saveTask?.cancel()

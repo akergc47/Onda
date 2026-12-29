@@ -180,35 +180,6 @@ struct SongRow: View {
     }
 }
 
-/// «Enviar a Telegram» para una canción o un grupo (álbum, artista, playlist).
-struct SendToTelegramButtons: View {
-    let songs: [Song]
-
-    var body: some View {
-        let missing = songs.filter { $0.chatId == 0 && !$0.isDownloaded }
-        Button {
-            LibraryAdder.shared.sendFromAnywhere(songs)
-        } label: {
-            Label(songs.count > 1 ? "Enviar a Telegram (\(songs.count))" : "Enviar a Telegram", systemImage: "paperplane")
-        }
-        .disabled(songs.isEmpty)
-        if songs.count > 1, !missing.isEmpty, missing.count < songs.count {
-            Button {
-                LibraryAdder.shared.sendFromAnywhere(missing)
-            } label: {
-                Label("Enviar solo las que faltan (\(missing.count))", systemImage: "paperplane.circle")
-            }
-        }
-    }
-}
-
-extension View {
-    /// Al dejar presionada la portada: menú para enviar a Telegram.
-    func sendMenu(_ songs: @escaping @autoclosure () -> [Song]) -> some View {
-        contextMenu { SendToTelegramButtons(songs: songs()) }
-    }
-}
-
 /// Acciones de una canción (menú de "..." y menú contextual).
 struct SongMenuItems: View {
     let song: Song
@@ -244,7 +215,6 @@ struct SongMenuItems: View {
         } label: {
             Label("Agregar a una playlist…", systemImage: "text.badge.plus")
         }
-        SendToTelegramButtons(songs: [song])
         Divider()
         if song.isDownloaded {
             Button(role: .destructive) {
@@ -303,7 +273,6 @@ struct MiniPlayerBar: View {
         if let song = player.current {
             HStack(spacing: 12) {
                 ArtworkView(song: song, size: compact ? 36 : 42, cornerRadius: 8)
-                    .sendMenu([song])
                 VStack(alignment: .leading, spacing: 1) {
                     Text(song.title)
                         .font(.subheadline.weight(.semibold))

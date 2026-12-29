@@ -307,6 +307,8 @@ final class TelegramService: ObservableObject {
         if autoSync, !didAutoSync, !LibraryStore.shared.sources.isEmpty {
             didAutoSync = true
             await syncAll()
+        } else {
+            await LibraryAdder.shared.sendNewToChat()
         }
     }
 
@@ -467,6 +469,7 @@ final class TelegramService: ObservableObject {
         var total = 0
         var newCount = 0
         skippedUnsupported = 0
+        var readAll = true
         for source in sources {
             syncStatus = "Leyendo «\(source.title)»…"
             do {
@@ -476,6 +479,7 @@ final class TelegramService: ObservableObject {
                 total += songs.count
                 newCount += LibraryStore.shared.merge(songs)
             } catch {
+                readAll = false
                 AppState.shared.showToast("No se pudo leer «\(source.title)»: \(error.localizedDescription)", isError: true)
             }
         }
@@ -493,6 +497,8 @@ final class TelegramService: ObservableObject {
             AppState.shared.showToast("Se agregaron \(songCountText(newCount)) a tu biblioteca")
         }
         SyncService.shared.libraryScanned()
+        // Solo con todos los chats leídos se sabe qué falta de verdad.
+        if readAll { await LibraryAdder.shared.sendNewToChat() }
     }
 
     // MARK: - Buscar chats (sin mostrar toda tu lista)
