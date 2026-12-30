@@ -118,6 +118,7 @@ struct QueuePanel: View {
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer(minLength: 4)
         }
+        .offlineDimmed(song)
     }
 }
 

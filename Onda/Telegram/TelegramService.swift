@@ -91,7 +91,16 @@ final class TelegramService: ObservableObject {
         Task {
             // La primera petición pone a TDLib a trabajar.
             _ = try? await newClient.send(["@type": "getOption", "name": "version"])
+            self.applyNetworkType()
         }
+    }
+
+    /// Le dice a Telegram por dónde hay internet. Sin Wi‑Fi y con los datos móviles apagados,
+    /// Telegram no usa la red (lo pendiente sigue cuando vuelves al Wi‑Fi).
+    func applyNetworkType() {
+        guard client != nil else { return }
+        let type = NetworkMonitor.shared.telegramNetworkType
+        Task { _ = try? await self.send(["@type": "setNetworkType", "type": type]) }
     }
 
     @discardableResult
@@ -344,7 +353,7 @@ final class TelegramService: ObservableObject {
     func chatPhoto(chatId: Int64, fileId: Int?) async -> UIImage? {
         let key = "chat-\(chatId)"
         if let cached = await ArtworkCache.shared.load(key) { return cached }
-        guard isReady, let fileId, fileId != 0, !chatPhotoInFlight.contains(chatId) else { return nil }
+        guard isReady, NetworkMonitor.shared.canStream, let fileId, fileId != 0, !chatPhotoInFlight.contains(chatId) else { return nil }
         chatPhotoInFlight.insert(chatId)
         defer { chatPhotoInFlight.remove(chatId) }
         guard let url = try? await downloadFile(id: fileId, priority: 2, progress: nil),
@@ -689,6 +698,9 @@ final class TelegramService: ObservableObject {
         guard song.chatId != 0 else {
             throw TDError(code: 0, message: "El audio de esta canción todavía no está en tus chats de Telegram.")
         }
+        guard NetworkMonitor.shared.canStream else {
+            throw TDError(code: 0, message: NetworkMonitor.shared.blockedMessage)
+        }
         do {
             return try await downloadFile(id: song.fileId, priority: priority, progress: progress)
         } catch {
@@ -730,7 +742,7 @@ final class TelegramService: ObservableObject {
         // Si ya hay una guardada (suya o de su álbum), no se baja otra.
         if let stored = await CoverService.shared.reuseStored(song) { return stored }
         if let saved = await ArtworkCache.shared.load(song.id) { return saved }
-        guard isReady, let thumbId = song.thumbFileId,
+        guard isReady, NetworkMonitor.shared.canStream, let thumbId = song.thumbFileId,
               urgent || !coverInFlight.contains(song.id), !coverFailed.contains(song.id) else { return nil }
         coverInFlight.insert(song.id)
         defer { coverInFlight.remove(song.id) }

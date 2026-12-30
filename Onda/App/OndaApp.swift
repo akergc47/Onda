@@ -17,6 +17,8 @@ struct OndaApp: App {
             && !FileManager.default.fileExists(atPath: Paths.libraryFile.path)
         Self.useDeezerLinks()
         Pref.registerDefaults()
+        NetworkMonitor.shared.start()
+        HeadphoneVolume.shared.start()
         WidgetPublisher.shared.start()
     }
 

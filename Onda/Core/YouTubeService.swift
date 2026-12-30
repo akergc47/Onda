@@ -319,7 +319,7 @@ final class YouTubeService: ObservableObject {
         guard let url = components?.url else { throw YTError(message: "Búsqueda inválida.") }
         let result: (Data, URLResponse)
         do {
-            result = try await URLSession.shared.data(from: url)
+            result = try await URLSession.onda.data(from: url)
         } catch {
             throw YTError(message: "Sin conexión a internet.")
         }

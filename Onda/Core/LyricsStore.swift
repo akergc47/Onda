@@ -263,7 +263,7 @@ final class LyricsStore: ObservableObject {
         var request = URLRequest(url: url, timeoutInterval: 12)
         request.setValue("Onda/1.0 (reproductor de música para iPhone)", forHTTPHeaderField: "User-Agent")
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.onda.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             if status == 404 { return .notFound }
             return (200..<300).contains(status) ? .success(data) : .failure

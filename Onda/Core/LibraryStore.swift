@@ -929,6 +929,8 @@ final class LibraryStore: ObservableObject {
 
     func isDownloading(_ id: String) -> Bool { downloadProgress[id] != nil }
 
+    private var waitingForNetworkNotice = false
+
     func download(_ song: Song) {
         guard let current = self.song(song.id), !current.isDownloaded, downloadProgress[song.id] == nil else { return }
         downloadProgress[song.id] = 0
@@ -947,7 +949,11 @@ final class LibraryStore: ObservableObject {
             return
         }
         for s in candidates { download(s) }
-        AppState.shared.showToast("Descargando \(songCountText(candidates.count))…")
+        if NetworkMonitor.shared.canStream {
+            AppState.shared.showToast("Descargando \(songCountText(candidates.count))…")
+        } else {
+            AppState.shared.showToast("Se descargarán \(songCountText(candidates.count)) cuando te conectes a Wi‑Fi")
+        }
     }
 
     func downloadAll() { download(library) }
@@ -957,7 +963,21 @@ final class LibraryStore: ObservableObject {
         pendingDownloads.removeAll()
     }
 
+    /// Volvió el Wi‑Fi (o permitiste los datos móviles): siguen las descargas en espera.
+    func resumeDownloads() {
+        waitingForNetworkNotice = false
+        pumpDownloads()
+    }
+
     private func pumpDownloads() {
+        // Sin Wi‑Fi (y sin datos móviles permitidos) las descargas esperan en la fila.
+        guard NetworkMonitor.shared.canStream else {
+            if !pendingDownloads.isEmpty, activeDownloads == 0, !waitingForNetworkNotice {
+                waitingForNetworkNotice = true
+                AppState.shared.showToast("Las descargas siguen cuando te conectes a Wi‑Fi")
+            }
+            return
+        }
         while !playbackLoading, activeDownloads < maxConcurrentDownloads, !pendingDownloads.isEmpty {
             let id = pendingDownloads.removeFirst()
             guard let s = song(id) else {

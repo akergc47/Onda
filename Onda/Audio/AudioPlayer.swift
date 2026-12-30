@@ -167,6 +167,8 @@ final class AudioPlayer: ObservableObject {
         guard let reasonRaw, let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw) else { return }
         // Se desconectaron los audífonos o la bocina Bluetooth: pausa, como Apple Music.
         if reason == .oldDeviceUnavailable && isPlaying { pause() }
+        // Se conectaron audífonos o un dispositivo Bluetooth: volumen cómodo (30 % por defecto).
+        HeadphoneVolume.shared.routeChanged(newDevice: reason == .newDeviceAvailable)
     }
 
     private func handleEngineConfigurationChange() {
@@ -224,16 +226,32 @@ final class AudioPlayer: ObservableObject {
         guard !input.isEmpty else { return }
         PreviewPlayer.shared.stop()
         // Nunca repite la misma canción aunque esté en varios chats.
-        let startId = input.indices.contains(start) ? input[start].id : input[0].id
-        var list = input
+        var startId = input.indices.contains(start) ? input[start].id : input[0].id
+        var source = input
+        // Sin Wi‑Fi (y sin datos móviles permitidos) solo suenan las descargadas.
+        if !NetworkMonitor.shared.canStream {
+            let offline = source.filter { LibraryStore.shared.localURL(for: $0.id) != nil }
+            let startIsOffline = offline.contains { $0.id == startId }
+            // Tocaste una canción que no está descargada, o no hay ninguna descargada.
+            if offline.isEmpty || (!startIsOffline && start > 0 && !shuffled) {
+                AppState.shared.showToast(NetworkMonitor.shared.blockedMessage, isError: true)
+                return
+            }
+            if !startIsOffline {
+                startId = offline[0].id
+                AppState.shared.showToast("\(NetworkMonitor.shared.shortStatus): se reproducen solo tus descargas")
+            }
+            source = offline
+        }
+        var list = source
         if UserDefaults.standard.bool(forKey: Pref.hideDuplicates) {
-            var withStartFirst = input
+            var withStartFirst = source
             if let pos = withStartFirst.firstIndex(where: { $0.id == startId }) {
                 let chosen = withStartFirst.remove(at: pos)
                 withStartFirst.insert(chosen, at: 0)
             }
             let unique = Set(LibraryStore.shared.removingDuplicates(withStartFirst).map(\.id))
-            list = input.filter { unique.contains($0.id) }
+            list = source.filter { unique.contains($0.id) }
         }
         guard !list.isEmpty else { return }
         originalQueue = list
@@ -428,7 +446,7 @@ final class AudioPlayer: ObservableObject {
 
     /// Canciones parecidas que sí se pueden reproducir: del mismo artista, luego del mismo género y luego al azar.
     private func similar(to song: Song, excluding: Set<String>, limit: Int) -> [Song] {
-        let online = TelegramService.shared.isReady
+        let online = TelegramService.shared.isReady && NetworkMonitor.shared.canStream
         let pool = LibraryStore.shared.library.filter {
             !excluding.contains($0.id) && ($0.isDownloaded || (online && $0.chatId != 0))
         }.shuffled()
@@ -547,6 +565,27 @@ final class AudioPlayer: ObservableObject {
 
     private func loadCurrent(autoplay: Bool) {
         guard let song = current else { return }
+        // Sin Wi‑Fi (y sin datos móviles permitidos): se salta a la siguiente canción descargada.
+        if !NetworkMonitor.shared.canStream, LibraryStore.shared.localURL(for: song.id) == nil {
+            if let skip = queue.indices.first(where: { $0 > index && LibraryStore.shared.localURL(for: queue[$0].id) != nil }) {
+                index = skip
+                loadCurrent(autoplay: autoplay)
+                return
+            }
+            loadTask?.cancel()
+            loadToken += 1
+            scheduleToken += 1
+            node.stop()
+            file = nil
+            isPlaying = false
+            isLoading = false
+            stopTicker()
+            currentTime = 0
+            duration = song.duration
+            updateNowPlaying()
+            if autoplay { AppState.shared.showToast(NetworkMonitor.shared.blockedMessage, isError: true) }
+            return
+        }
         loadTask?.cancel()
         loadToken += 1
         let token = loadToken

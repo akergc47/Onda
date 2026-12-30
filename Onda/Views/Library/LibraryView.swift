@@ -236,6 +236,7 @@ struct SongCard: View {
                 .foregroundStyle(Color.secondary)
                 .lineLimit(1)
         }
+        .offlineDimmed(song)
         .frame(width: width)
         .contentShape(Rectangle())
         .onTapGesture {

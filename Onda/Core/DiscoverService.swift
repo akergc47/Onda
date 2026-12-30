@@ -314,7 +314,7 @@ final class DiscoverService: ObservableObject {
             let region = (UserDefaults.standard.string(forKey: Pref.ytRegion) ?? "MX").lowercased()
             if let url = URL(string: "https://itunes.apple.com/lookup?id=\(id)&country=\(region)") {
                 do {
-                    let (data, _) = try await URLSession.shared.data(from: url)
+                    let (data, _) = try await URLSession.onda.data(from: url)
                     if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                        let first = (json["results"] as? [[String: Any]])?.first,
                        let preview = first["previewUrl"] as? String,
@@ -623,7 +623,7 @@ final class DiscoverService: ObservableObject {
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
         do {
-            return try await URLSession.shared.data(for: request)
+            return try await URLSession.onda.data(for: request)
         } catch {
             throw DiscoverError(message: "Sin conexión a internet.")
         }

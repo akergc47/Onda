@@ -263,7 +263,7 @@ struct DiscoverAlbumView: View {
 
     private static func get<T: Decodable>(_ path: String) async throws -> T {
         guard let url = URL(string: "https://api.deezer.com/\(path)") else { throw URLError(.badURL) }
-        let (data, _) = try await URLSession.shared.data(from: url)
+        let (data, _) = try await URLSession.onda.data(from: url)
         return try JSONDecoder().decode(T.self, from: data)
     }
 }

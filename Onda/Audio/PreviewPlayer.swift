@@ -31,6 +31,10 @@ final class PreviewPlayer: ObservableObject {
 
     func play(_ track: DiscoverTrack, retrying: Bool = false) async {
         stop()
+        guard NetworkMonitor.shared.canStream else {
+            AppState.shared.showToast("\(NetworkMonitor.shared.shortStatus): los adelantos necesitan internet. Puedes permitir los datos móviles en Configuración.", isError: true)
+            return
+        }
         loadingId = track.id
         guard let url = await DiscoverService.shared.previewURL(for: track, forceFresh: retrying) else {
             if loadingId == track.id { loadingId = nil }

@@ -116,7 +116,7 @@ final class LibraryAdder: ObservableObject {
     /// Crea la playlist en Onda, acomoda las canciones que ya tienes y manda un enlace por cada una que falta.
     func addPlaylist(name: String, details: String, artworkURL: URL?, tracks: [DiscoverTrack], to chat: SourceChat) async -> (already: Int, toSend: Int) {
         var cover: UIImage?
-        if let artworkURL, let result = try? await URLSession.shared.data(from: artworkURL) {
+        if let artworkURL, let result = try? await URLSession.onda.data(from: artworkURL) {
             cover = UIImage(data: result.0)
         }
         let store = LibraryStore.shared

@@ -18,6 +18,9 @@ struct SettingsView: View {
     @AppStorage(Pref.showLyrics) private var showLyrics = true
     @AppStorage(Pref.lyricsWithDownloads) private var lyricsWithDownloads = true
     @AppStorage(Pref.compact) private var compact = false
+    @AppStorage(Pref.headphoneVolumeOn) private var headphoneVolumeOn = true
+    @AppStorage(Pref.headphoneVolumeLevel) private var headphoneVolumeLevel = 0.3
+    @ObservedObject private var network = NetworkMonitor.shared
 
     @State private var photoItem: PhotosPickerItem? = nil
     @State private var confirmResetStats = false
@@ -77,10 +80,37 @@ struct SettingsView: View {
                     NavigationLink(value: SettingsRoute.equalizer) {
                         SettingsLabel(title: "Ecualizador", icon: "slider.vertical.3", color: Color.pink, detail: equalizerStatus)
                     }
+                    Toggle(isOn: $headphoneVolumeOn) {
+                        SettingsLabel(title: "Volumen al conectar audífonos", icon: "headphones", color: Color.orange)
+                    }
+                    if headphoneVolumeOn {
+                        Picker(selection: $headphoneVolumeLevel) {
+                            ForEach(HeadphoneVolume.levels, id: \.self) { level in
+                                Text("\(Int((level * 100).rounded())) %").tag(level)
+                            }
+                        } label: {
+                            SettingsLabel(title: "Nivel de volumen", icon: "speaker.wave.1.fill", color: Color.orange)
+                        }
+                    }
                 } header: {
                     Text("Reproducción")
                 } footer: {
-                    Text("Si una canción está en varios chats (o repetida en el mismo), solo se muestra y se reproduce una vez.")
+                    Text("Si una canción está en varios chats (o repetida en el mismo), solo se muestra y se reproduce una vez. Al conectar audífonos, bocinas, el auto u otro dispositivo Bluetooth, el volumen se pone en el nivel que elijas para que no suene de golpe.")
+                }
+
+                Section {
+                    Toggle(isOn: $network.allowCellular) {
+                        SettingsLabel(title: "Usar datos móviles", icon: "antenna.radiowaves.left.and.right", color: Color.green)
+                    }
+                    HStack {
+                        SettingsLabel(title: "Conexión ahora", icon: network.kind == .none ? "wifi.slash" : (network.kind == .wifi ? "wifi" : "cellularbars"), color: Color.blue)
+                        Spacer()
+                        Text(network.statusText).foregroundStyle(Color.secondary)
+                    }
+                } header: {
+                    Text("Datos móviles")
+                } footer: {
+                    Text("Apagado, Onda solo usa internet con Wi‑Fi para no gastar tus datos: sin Wi‑Fi puedes escuchar tus descargas, las canciones no descargadas se ven en gris y las descargas pendientes siguen cuando vuelves al Wi‑Fi.")
                 }
 
                 Section("Letras") {

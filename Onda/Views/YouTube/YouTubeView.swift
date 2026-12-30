@@ -335,7 +335,7 @@ struct YouTubePlayerSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    YouTubeEmbedView(videoId: video.id)
+                    YouTubeEmbedGate(videoId: video.id)
                         .aspectRatio(16 / 9, contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     VStack(alignment: .leading, spacing: 4) {
@@ -450,5 +450,29 @@ struct YouTubeEmbedView: UIViewRepresentable {
         </body></html>
         """
         view.loadHTMLString(html, baseURL: URL(string: origin))
+    }
+}
+
+/// El video solo se carga si Onda puede usar internet (Wi‑Fi, o datos móviles si los permitiste).
+struct YouTubeEmbedGate: View {
+    let videoId: String
+    @ObservedObject private var network = NetworkMonitor.shared
+
+    var body: some View {
+        if network.canStream {
+            YouTubeEmbedView(videoId: videoId)
+        } else {
+            ZStack {
+                Color.black
+                VStack(spacing: 8) {
+                    Image(systemName: "wifi.slash").font(.title2)
+                    Text("\(network.shortStatus). Conéctate a Wi‑Fi o permite los datos móviles en Configuración para ver el video.")
+                        .font(.footnote)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
+                .foregroundStyle(Color.white.opacity(0.8))
+            }
+        }
     }
 }

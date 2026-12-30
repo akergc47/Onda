@@ -108,9 +108,12 @@ struct SongRow: View {
 
     @EnvironmentObject private var player: AudioPlayer
     @EnvironmentObject private var store: LibraryStore
+    @ObservedObject private var network = NetworkMonitor.shared
     @Environment(\.compactUI) private var compact
 
     private var isCurrent: Bool { player.current?.id == song.id }
+    /// Sin Wi‑Fi (y sin datos móviles permitidos) no se puede escuchar: se ve apagada.
+    private var unavailable: Bool { !network.canStream && !song.isDownloaded }
 
     var body: some View {
         HStack(spacing: compact ? 10 : 12) {
@@ -132,17 +135,20 @@ struct SongRow: View {
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                     }
+                    .saturation(unavailable ? 0 : 1)
+                    .opacity(unavailable ? 0.35 : 1)
             }
             VStack(alignment: .leading, spacing: compact ? 1 : 3) {
                 Text(song.title)
                     .font(compact ? .subheadline : .body)
-                    .foregroundStyle(isCurrent ? Theme.accent : Color.primary)
+                    .foregroundStyle(isCurrent ? Theme.accent : (unavailable ? Color.secondary.opacity(0.55) : Color.primary))
                     .lineLimit(1)
                 Text(song.artist)
                     .font(compact ? .caption : .subheadline)
-                    .foregroundStyle(Color.secondary)
+                    .foregroundStyle(Color.secondary.opacity(unavailable ? 0.45 : 1))
                     .lineLimit(1)
             }
+            .animation(.easeOut(duration: 0.25), value: unavailable)
             // La línea separadora empieza donde empieza el título.
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer(minLength: 6)
@@ -153,6 +159,11 @@ struct SongRow: View {
                     .font(.body)
                     .foregroundStyle(Color.secondary.opacity(0.7))
                     .accessibilityLabel("Descargada")
+            } else if unavailable {
+                Image(systemName: "wifi.slash")
+                    .font(.footnote)
+                    .foregroundStyle(Color.secondary.opacity(0.5))
+                    .accessibilityLabel("No descargada, necesita Wi‑Fi")
             }
             if selected == nil {
                 Menu {

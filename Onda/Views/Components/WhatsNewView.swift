@@ -27,6 +27,11 @@ enum WhatsNew {
         WhatsNewRelease(id: 3, items: [
             WhatsNewItem(symbol: "paperplane.fill", title: "Envío automático", detail: "Lo que agregas a tu biblioteca se manda solo a tu chat predeterminado y la biblioteca se actualiza."),
             WhatsNewItem(symbol: "doc.on.doc.fill", title: "Repetidos en el chat", detail: "Búscalos y bórralos en Configuración › Biblioteca.")
+        ]),
+        WhatsNewRelease(id: 4, items: [
+            WhatsNewItem(symbol: "headphones", title: "Volumen al conectar audífonos", detail: "Al conectar audífonos o un dispositivo Bluetooth, el volumen se pone en 30 %. Puedes cambiar el nivel o apagarlo en Configuración › Reproducción."),
+            WhatsNewItem(symbol: "antenna.radiowaves.left.and.right", title: "Ahorro de datos móviles", detail: "Onda ya no usa tus datos móviles. Si quieres usarlos, actívalos en Configuración › Datos móviles."),
+            WhatsNewItem(symbol: "wifi.slash", title: "Sin Wi‑Fi, solo tus descargas", detail: "Las canciones no descargadas se ven en gris y con este ícono, para que sepas cuáles puedes escuchar.")
         ])
     ]
 

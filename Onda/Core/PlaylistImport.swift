@@ -141,7 +141,7 @@ enum PlaylistImport {
     private static func loadDeezer(_ playlist: ImportedPlaylist) async throws -> (ImportedPlaylist, [DiscoverTrack]) {
         var info = playlist
         if let url = URL(string: "https://api.deezer.com/playlist/\(playlist.id)"),
-           let result = try? await URLSession.shared.data(from: url),
+           let result = try? await URLSession.onda.data(from: url),
            let json = try? JSONDecoder().decode(DZPlaylistInfo.self, from: result.0) {
             info.title = json.title ?? info.title
             info.owner = json.creator?.name ?? info.owner
@@ -203,7 +203,7 @@ enum PlaylistImport {
         request.timeoutInterval = 25
         request.setValue(agent, forHTTPHeaderField: "User-Agent")
         request.setValue("es-MX,es;q=0.9", forHTTPHeaderField: "Accept-Language")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.onda.data(for: request)
         if (response as? HTTPURLResponse)?.statusCode == 404 { throw PlaylistImportError(message: "No existe esa playlist (o es privada).") }
         return String(decoding: data, as: UTF8.self)
     }

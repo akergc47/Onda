@@ -30,7 +30,7 @@ final class RemoteImageCache: @unchecked Sendable {
         }
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
-        guard let result = try? await URLSession.shared.data(for: request),
+        guard let result = try? await URLSession.onda.data(for: request),
               (result.1 as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
               let image = UIImage(data: result.0) else { return nil }
         try? result.0.write(to: file, options: .atomic)
@@ -151,7 +151,7 @@ final class CoverService: ObservableObject {
             if let stored = await reuseStored(song) { return stored }
             if image != nil, ArtworkCache.shared.hasFile(song.id) { return ArtworkCache.shared.cached(song.id) }
         }
-        guard force || auto, shouldTry(song) else { return nil }
+        guard force || auto, shouldTry(song), NetworkMonitor.shared.canStream else { return nil }
         let task = Task { () -> UIImage? in
             let image = await self.fetch(song, key: key, force: force, priority: priority)
             self.inFlight[key] = nil
@@ -177,7 +177,7 @@ final class CoverService: ObservableObject {
             return await applied(song.id, status: 1)
         }
         var image = RemoteImageCache.shared.stored(url)
-        if image == nil, let result = try? await URLSession.shared.data(from: url), result.0.count > 2000 {
+        if image == nil, let result = try? await URLSession.onda.data(from: url), result.0.count > 2000 {
             image = UIImage(data: result.0)
         }
         guard let image else { return nil }
@@ -370,7 +370,7 @@ final class CoverService: ObservableObject {
             URLQueryItem(name: "limit", value: "6"),
             URLQueryItem(name: "country", value: region),
         ]
-        if let url = components?.url, let result = try? await URLSession.shared.data(from: url),
+        if let url = components?.url, let result = try? await URLSession.onda.data(from: url),
            let json = try? JSONSerialization.jsonObject(with: result.0) as? [String: Any] {
             for case let item as [String: Any] in json["results"] as? [Any] ?? [] {
                 guard let art = item["artworkUrl100"] as? String,

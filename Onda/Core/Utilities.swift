@@ -227,6 +227,9 @@ enum Pref {
     static let defaultChat = "library.defaultChat"
     static let coversAuto = "covers.auto"
     static let syncEnabled = "sync.enabled"
+    static let cellularData = "network.cellular"
+    static let headphoneVolumeOn = "player.headphoneVolume.on"
+    static let headphoneVolumeLevel = "player.headphoneVolume.level"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -244,6 +247,9 @@ enum Pref {
             ytRegion: "MX",
             coversAuto: true,
             syncEnabled: true,
+            cellularData: false,
+            headphoneVolumeOn: true,
+            headphoneVolumeLevel: 0.3,
         ])
     }
 }
