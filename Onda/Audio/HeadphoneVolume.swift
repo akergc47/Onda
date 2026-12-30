@@ -3,7 +3,7 @@ import MediaPlayer
 import UIKit
 
 /// Al conectar audífonos (con cable o Bluetooth), bocinas, el auto u otro dispositivo Bluetooth,
-/// pone el volumen del iPhone en un nivel cómodo (30 % por defecto) para que no suene de golpe.
+/// pone el volumen del iPhone en un nivel cómodo (30 % por defecto) y empieza a sonar la música.
 @MainActor
 final class HeadphoneVolume {
     static let shared = HeadphoneVolume()
@@ -12,6 +12,7 @@ final class HeadphoneVolume {
     static let levels: [Double] = [0.2, 0.3, 0.4, 0.5]
 
     var isOn: Bool { UserDefaults.standard.bool(forKey: Pref.headphoneVolumeOn) }
+    var autoplay: Bool { UserDefaults.standard.bool(forKey: Pref.headphoneAutoplay) }
     var level: Float {
         let value = UserDefaults.standard.double(forKey: Pref.headphoneVolumeLevel)
         return Float(value > 0 ? min(1, value) : 0.3)
@@ -57,15 +58,32 @@ final class HeadphoneVolume {
         }
         guard output.uid != lastDevice else { return }
         lastDevice = output.uid
-        guard isOn else { return }
+        let setVolume = isOn
+        let startMusic = autoplay
+        guard setVolume || startMusic else { return }
         let target = level
         // El iPhone recupera el volumen que tenía ese dispositivo un instante después de conectarlo,
-        // así que se aplica dos veces.
+        // así que se aplica dos veces. La música empieza después del primer ajuste, para que no suene fuerte.
         Task {
             try? await Task.sleep(nanoseconds: 450_000_000)
-            self.setSystemVolume(target)
-            try? await Task.sleep(nanoseconds: 1_100_000_000)
-            self.setSystemVolume(target)
+            if setVolume { self.setSystemVolume(target) }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if startMusic { self.startPlayback() }
+            try? await Task.sleep(nanoseconds: 850_000_000)
+            if setVolume { self.setSystemVolume(target) }
+        }
+    }
+
+    /// Sigue con la canción que tenías; si la cola está vacía, mezcla tu biblioteca.
+    private func startPlayback() {
+        let player = AudioPlayer.shared
+        guard !player.isPlaying, !player.isLoading else { return }
+        if player.current != nil {
+            player.play()
+        } else {
+            let library = LibraryStore.shared.library
+            guard !library.isEmpty else { return }
+            player.play(songs: library, shuffled: true)
         }
     }
 

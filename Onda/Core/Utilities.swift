@@ -230,6 +230,7 @@ enum Pref {
     static let cellularData = "network.cellular"
     static let headphoneVolumeOn = "player.headphoneVolume.on"
     static let headphoneVolumeLevel = "player.headphoneVolume.level"
+    static let headphoneAutoplay = "player.headphoneAutoplay"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -250,6 +251,7 @@ enum Pref {
             cellularData: false,
             headphoneVolumeOn: true,
             headphoneVolumeLevel: 0.3,
+            headphoneAutoplay: true,
         ])
     }
 }

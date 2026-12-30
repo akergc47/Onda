@@ -20,6 +20,7 @@ struct SettingsView: View {
     @AppStorage(Pref.compact) private var compact = false
     @AppStorage(Pref.headphoneVolumeOn) private var headphoneVolumeOn = true
     @AppStorage(Pref.headphoneVolumeLevel) private var headphoneVolumeLevel = 0.3
+    @AppStorage(Pref.headphoneAutoplay) private var headphoneAutoplay = true
     @ObservedObject private var network = NetworkMonitor.shared
 
     @State private var photoItem: PhotosPickerItem? = nil
@@ -92,10 +93,13 @@ struct SettingsView: View {
                             SettingsLabel(title: "Nivel de volumen", icon: "speaker.wave.1.fill", color: Color.orange)
                         }
                     }
+                    Toggle(isOn: $headphoneAutoplay) {
+                        SettingsLabel(title: "Reproducir al conectar audífonos", icon: "play.circle.fill", color: Color.orange)
+                    }
                 } header: {
                     Text("Reproducción")
                 } footer: {
-                    Text("Si una canción está en varios chats (o repetida en el mismo), solo se muestra y se reproduce una vez. Al conectar audífonos, bocinas, el auto u otro dispositivo Bluetooth, el volumen se pone en el nivel que elijas para que no suene de golpe.")
+                    Text("Si una canción está en varios chats (o repetida en el mismo), solo se muestra y se reproduce una vez. Al conectar audífonos, bocinas, el auto u otro dispositivo Bluetooth, el volumen se pone en el nivel que elijas y la música empieza sola (si Onda está abierta o en segundo plano; si iOS la cerró, ábrela).")
                 }
 
                 Section {

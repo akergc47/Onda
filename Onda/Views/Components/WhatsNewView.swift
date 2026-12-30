@@ -32,6 +32,9 @@ enum WhatsNew {
             WhatsNewItem(symbol: "headphones", title: "Volumen al conectar audífonos", detail: "Al conectar audífonos o un dispositivo Bluetooth, el volumen se pone en 30 %. Puedes cambiar el nivel o apagarlo en Configuración › Reproducción."),
             WhatsNewItem(symbol: "antenna.radiowaves.left.and.right", title: "Ahorro de datos móviles", detail: "Onda ya no usa tus datos móviles. Si quieres usarlos, actívalos en Configuración › Datos móviles."),
             WhatsNewItem(symbol: "wifi.slash", title: "Sin Wi‑Fi, solo tus descargas", detail: "Las canciones no descargadas se ven en gris y con este ícono, para que sepas cuáles puedes escuchar.")
+        ]),
+        WhatsNewRelease(id: 5, items: [
+            WhatsNewItem(symbol: "play.circle.fill", title: "Suena sola al conectar audífonos", detail: "Al conectar audífonos o un dispositivo Bluetooth, la música empieza sola a 30 %. Puedes apagarlo en Configuración › Reproducción.")
         ])
     ]
 
